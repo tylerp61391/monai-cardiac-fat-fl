@@ -126,7 +126,7 @@ def create_big_picture_figure(output_png: Path, output_pdf: Path | None = None) 
     # Left Column: Category Kicker, Title, Subtitle (strictly confined to x: 3.0 to 53.0)
     ax.text(
         3.2, 97.5,
-        "MONAI-CARDIAC-FAT-FL  •  CLINICAL AI & FEDERATED LEARNING SaMD ARCHITECTURE",
+        "MONAI-CARDIAC-FAT-FL  •  CLINICAL AI & FEDERATED LEARNING: PATH TOWARD SaMD",
         ha="left", va="center",
         color="#38bdf8", fontsize=10.0, fontweight="bold", fontfamily="sans-serif", zorder=3,
     )
@@ -145,7 +145,7 @@ def create_big_picture_figure(output_png: Path, output_pdf: Path | None = None) 
 
     # Right Column: 6 Compact Badges in 2 Balanced Rows (strictly confined to x: 55.0 to 97.0)
     badges_row1 = [
-        ("FDA Class II 510(k)", "#0284c7", "#e0f2fe", 55.5, 95.8, 13.0, 2.3),
+        ("510(k)-Aligned (RUO)", "#0284c7", "#e0f2fe", 55.5, 95.8, 13.0, 2.3),
         ("IEC 62304 Class B", "#0d9488", "#ccfbf1", 69.8, 95.8, 13.0, 2.3),
         ("ISO 14971 FMEA", "#d97706", "#fef3c7", 84.1, 95.8, 13.0, 2.3),
     ]
@@ -381,7 +381,7 @@ def create_big_picture_figure(output_png: Path, output_pdf: Path | None = None) 
         bg="#ffffff", border="#0284c7",
         title="LOCAL EHR, PACS & WORKSTATION",
         title_color="#0369a1", title_size=12.0,
-        subtitle="Hospital Clinical Production Deployment",
+        subtitle="Target Hospital Clinical Integration",
         border_width=2.0, radius=1.2,
     )
     # Sub-item 1: PACS
@@ -486,9 +486,9 @@ def create_big_picture_figure(output_png: Path, output_pdf: Path | None = None) 
     draw_card(
         x=2.5, y=2.5, w=95.0, h=29.5,
         bg="#ffffff", border="#4f46e5",
-        title="FOUNDATION FOR REGULATORY FILING: FDA Class II 510(k) Software as a Medical Device (SaMD)",
+        title="ENGINEERING FOUNDATION ON THE PATH TOWARD FDA CLASS II 510(k) SaMD (RUO)",
         title_color="#3730a3", title_size=12.5,
-        subtitle="Comprehensive Quality Management System (QMS), IEC 62304 Life Cycle, ISO 14971 Risk Management & AI/ML PCCP",
+        subtitle="Pre-Submission Templates Aligned With IEC 62304, ISO 14971 Risk Management & FDA AI/ML PCCP",
         border_width=2.2, radius=1.2,
     )
 
@@ -512,7 +512,7 @@ def create_big_picture_figure(output_png: Path, output_pdf: Path | None = None) 
             [
                 "• Safety Class: Class B (Non-serious injury risk)",
                 "• Traceability Matrix: REQ-001 through REQ-013",
-                "• Verification Suite: 146 automated pytest tests",
+                "• Regression Suite: 149 automated pytest tests",
                 "• Turnkey MAP Application Package (monai_deploy.py)",
                 "• Fail-Closed Execution Architecture",
                 "• Header-Preserving Spatial & Coordinate Integrity",
