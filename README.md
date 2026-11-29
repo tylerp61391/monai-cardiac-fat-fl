@@ -18,7 +18,7 @@
 [![HL7 FHIR](https://img.shields.io/badge/HL7%20FHIR-R4%20%2F%20R5%20Bridge-e05d44.svg?logo=fire&logoColor=white)](https://hl7.org/fhir/)
 [![OHIF Viewer](https://img.shields.io/badge/OHIF%20Viewer-v3.13%20Next-0284c7.svg)](https://ohif.org/release-notes/3p13)
 [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED.svg?logo=docker&logoColor=white)](https://github.com/tylerp61391/monai-cardiac-fat-fl/pkgs/container/monai-cardiac-fat-fl)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
 **PyTorch / MONAI Bundle** and [**NVIDIA FLARE (NVFLARE)**](https://developer.nvidia.com/flare) federated learning framework for 3D cardiac CT epicardial and pericoronary adipose tissue (EAT / PVAT) quantification, regulatory-grade SaMD evidence generation, and multi-site analytics.
 
@@ -844,7 +844,8 @@ monai-cardiac-fat-fl/
 ├── README.md                      # Technical specifications, architecture, and clinical usage guide
 ├── AGENTS.md                      # Autonomous agent codebase map, clinical invariants, and task recipes
 ├── SECURITY.md                    # Healthcare compliance (HIPAA/GDPR), RUO disclaimer, vulnerability disclosure & SSDLC
-├── LICENSE                        # Open-source software license
+├── LICENSE                        # Apache License 2.0
+├── NOTICE                         # Apache-2.0 attribution notice
 ├── MODEL_RELEASE_INSTRUCTIONS.md  # Checklist & commands for publishing model weight release assets
 ├── Dockerfile                     # Base OCI container definition for CLI & research workflows
 ├── docker-compose.yml             # Local single-node development stack

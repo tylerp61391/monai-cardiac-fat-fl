@@ -1,0 +1,24 @@
+monai-cardiac-fat-fl
+Copyright 2026 Tyler Patay
+
+This product includes software developed for the monai-cardiac-fat-fl
+project (https://github.com/tylerp61391/monai-cardiac-fat-fl).
+
+Foundational Methodology Attribution:
+This software modernizes and extends the cardiac adipose tissue
+quantification methodology from the Harvard / MGH Cardiovascular Imaging
+Research Center (CIRC) and Artificial Intelligence in Medicine (AIM)
+Program pipelines:
+  - CardiacFatQuant (https://github.com/circ-ml/CardiacFatQuant)
+  - DeepHeartSeg (https://github.com/AIM-Harvard/DeepHeartSeg)
+
+Third-Party Dependencies and Model Weights:
+Third-party Python packages (including PyMuPDF, MONAI, PyTorch, and
+NVIDIA FLARE) and external neural network model weights (including
+DeepHeartSeg, TotalSegmentator, NVIDIA VISTA-3D, and NVIDIA NV-Reason-CT)
+are distributed under their respective licenses and terms of use.
+
+Regulatory Notice:
+Research and Investigational Use Only (RUO). Not cleared or approved by
+the U.S. Food and Drug Administration (FDA) for standalone clinical
+diagnosis.
