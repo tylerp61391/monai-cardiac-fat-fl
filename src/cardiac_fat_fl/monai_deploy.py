@@ -239,8 +239,10 @@ class DicomSegAndSrWriterOp(MonaiDeployOperator):
         # 2. Collect or convert DICOM CT slice instances for SOP linkage
         ct_dicom_paths: List[Path] = []
         if scan_path.is_dir():
+            from cardiac_fat_fl.discovery import list_dicom_files
+
             ct_candidates = [
-                p for p in list(scan_path.glob("*.dcm")) + list(scan_path.glob("*/*.dcm"))
+                p for p in list_dicom_files(scan_path, recursive=True, max_depth=2)
                 if not p.name.endswith("_seg.dcm") and not p.name.startswith("eat_pvat")
             ]
             for p in ct_candidates:

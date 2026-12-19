@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
@@ -86,6 +87,51 @@ class AnatomyMasks:
 
 NGC_WHOLEBODY_MODEL_SHA256 = "80b429fb4b080df11c9ed0b0bdaa8a615ff083921bb213a512cf285afbc4e3fe"
 
+VALID_CHAMBER_BACKENDS = frozenset(
+    {"monai", "wholebody", "nvsegment", "nvsegment_ctmr", "vista3d", "totalsegmentator"}
+)
+BLOCKED_CHAMBER_BACKENDS = frozenset({"nvsegment_ct", "nvsegment-ct"})
+
+# Official TotalSegmentator v1 Task253_TotalSegmentator_part3_cardiac_1139subj class IDs
+# (totalsegmentator/map_to_binary.py @ v1.5.6 -> canonical cardiac label IDs).
+TOTALSEG_TASK253_TO_CANONICAL: Dict[int, int] = {
+    3: 44,  # heart_myocardium
+    4: 45,  # heart_atrium_left
+    5: 46,  # heart_ventricle_left
+    6: 47,  # heart_atrium_right
+    7: 48,  # heart_ventricle_right
+    8: 49,  # pulmonary_artery
+}
+
+TOTALSEG_V2_HEARTCHAMBERS_TO_CANONICAL: Dict[int, int] = {
+    1: 44,  # heart_myocardium
+    2: 45,  # heart_atrium_left
+    3: 46,  # heart_ventricle_left
+    4: 47,  # heart_atrium_right
+    5: 48,  # heart_ventricle_right
+    6: 7,   # aorta
+    7: 49,  # pulmonary_artery
+}
+
+
+def validate_chamber_backend(chamber_backend: str) -> str:
+    """Validate and normalize *chamber_backend*, rejecting broken/unsupported backends."""
+    normalized = chamber_backend.strip().lower()
+    if normalized in BLOCKED_CHAMBER_BACKENDS:
+        raise ValueError(
+            "chamber_backend='nvsegment_ct' is disabled for regional EAT and coronary PVAT quantification. "
+            "NV-Segment-CT only predicts whole-heart (115) and aorta (6), and static quadrant splitting causes "
+            "severe chamber and coronary sulcus misalignment (RA DICE = 0.00, PVAT HD95 ~ 45 mm). "
+            "Use chamber_backend='monai' (wholeBody_ct_segmentation), 'nvsegment_ctmr' (VISTA-3D 4-chamber), "
+            "or 'totalsegmentator'."
+        )
+    if normalized not in VALID_CHAMBER_BACKENDS:
+        raise ValueError(
+            f"Unsupported chamber_backend='{chamber_backend}'. "
+            f"Supported options: {sorted(VALID_CHAMBER_BACKENDS)}."
+        )
+    return normalized
+
 
 class UnifiedAnatomySegmenter:
     """Unified segmentation wrapper for cardiac chambers, pericardium, and coronary vessels.
@@ -128,7 +174,7 @@ class UnifiedAnatomySegmenter:
         self.model_path = Path(model_path).resolve() if model_path is not None else None
         self.loc_model_path = Path(loc_model_path).resolve() if loc_model_path is not None else None
         self.backend = backend.lower()
-        self.chamber_backend = chamber_backend.lower()
+        self.chamber_backend = validate_chamber_backend(chamber_backend)
         self.torch_model: Optional[torch.nn.Module] = None
         self.onnx_session: Optional[Any] = None
         self.onnx_loc_session: Optional[Any] = None
@@ -136,6 +182,8 @@ class UnifiedAnatomySegmenter:
         self.wholebody_inferer: Optional[Any] = None
         self.nvsegment_model: Optional[Any] = None
         self.nvsegment_inferer: Optional[Any] = None
+        self._wholebody_load_error: Optional[str] = None
+        self._nvsegment_load_error: Optional[str] = None
 
         self._init_backend()
 
@@ -178,55 +226,59 @@ class UnifiedAnatomySegmenter:
             if self.loc_model_path is not None and self.loc_model_path.is_file():
                 self.onnx_loc_session = ort.InferenceSession(str(self.loc_model_path), sess_options=sess_opts, providers=providers)
 
-            default_wb = repo_root / "models" / "wholeBody_ct_segmentation" / "models" / "model.pt"
-            if not default_wb.is_file():
-                alt_wb = Path("models/wholeBody_ct_segmentation/models/model.pt")
-                if alt_wb.is_file():
-                    default_wb = alt_wb.resolve()
-            if default_wb.is_file():
-                try:
-                    import hashlib
-                    hasher = hashlib.sha256()
-                    with open(default_wb, "rb") as f:
-                        while chunk := f.read(65536):
-                            hasher.update(chunk)
-                    if hasher.hexdigest().lower() != NGC_WHOLEBODY_MODEL_SHA256.lower():
-                        logger.warning(
-                            "NGC wholeBody_ct_segmentation checkpoint integrity mismatch (got %s..., expected %s...).",
-                            hasher.hexdigest()[:8],
-                            NGC_WHOLEBODY_MODEL_SHA256[:8],
+            if self.chamber_backend in ("monai", "wholebody"):
+                default_wb = repo_root / "models" / "wholeBody_ct_segmentation" / "models" / "model.pt"
+                if not default_wb.is_file():
+                    alt_wb = Path("models/wholeBody_ct_segmentation/models/model.pt")
+                    if alt_wb.is_file():
+                        default_wb = alt_wb.resolve()
+                if default_wb.is_file():
+                    try:
+                        import hashlib
+                        hasher = hashlib.sha256()
+                        with open(default_wb, "rb") as f:
+                            while chunk := f.read(65536):
+                                hasher.update(chunk)
+                        if hasher.hexdigest().lower() != NGC_WHOLEBODY_MODEL_SHA256.lower():
+                            logger.warning(
+                                "NGC wholeBody_ct_segmentation checkpoint integrity mismatch (got %s..., expected %s...).",
+                                hasher.hexdigest()[:8],
+                                NGC_WHOLEBODY_MODEL_SHA256[:8],
+                            )
+                        else:
+                            logger.debug("NGC wholeBody_ct_segmentation SHA-256 integrity verified.")
+                    except Exception as exc:
+                        logger.debug("Could not verify NGC model checksum: %s", exc)
+
+                    try:
+                        wb_net = SegResNet(
+                            spatial_dims=3,
+                            in_channels=1,
+                            out_channels=105,
+                            init_filters=32,
+                            blocks_down=(1, 2, 2, 4),
+                            blocks_up=(1, 1, 1),
+                            dropout_prob=0.2,
+                        ).to(self.device)
+                        ckpt = torch.load(default_wb, map_location=self.device, weights_only=True)
+                        state_dict = ckpt["state_dict"] if isinstance(ckpt, dict) and "state_dict" in ckpt else ckpt
+                        wb_net.load_state_dict(state_dict)
+                        wb_net.eval()
+                        self.wholebody_bundle = wb_net
+                        self.wholebody_inferer = SlidingWindowInferer(
+                            roi_size=(96, 96, 96),
+                            sw_batch_size=4,
+                            overlap=0.25,
+                            mode="gaussian",
+                            padding_mode="replicate",
                         )
-                    else:
-                        logger.debug("NGC wholeBody_ct_segmentation SHA-256 integrity verified.")
-                except Exception as exc:
-                    logger.debug("Could not verify NGC model checksum: %s", exc)
+                    except Exception as exc:
+                        self._wholebody_load_error = str(exc)
+                        logger.warning("Could not load wholeBody_ct_segmentation model (%s).", exc)
+                else:
+                    self._wholebody_load_error = f"Checkpoint not found at {default_wb}"
 
-                try:
-                    wb_net = SegResNet(
-                        spatial_dims=3,
-                        in_channels=1,
-                        out_channels=105,
-                        init_filters=32,
-                        blocks_down=(1, 2, 2, 4),
-                        blocks_up=(1, 1, 1),
-                        dropout_prob=0.2,
-                    ).to(self.device)
-                    ckpt = torch.load(default_wb, map_location=self.device, weights_only=True)
-                    state_dict = ckpt["state_dict"] if isinstance(ckpt, dict) and "state_dict" in ckpt else ckpt
-                    wb_net.load_state_dict(state_dict)
-                    wb_net.eval()
-                    self.wholebody_bundle = wb_net
-                    self.wholebody_inferer = SlidingWindowInferer(
-                        roi_size=(96, 96, 96),
-                        sw_batch_size=4,
-                        overlap=0.25,
-                        mode="gaussian",
-                        padding_mode="replicate",
-                    )
-                except Exception as exc:
-                    logger.warning("Could not load wholeBody_ct_segmentation model (%s).", exc)
-
-            if self.chamber_backend in ("nvsegment", "nvsegment_ctmr", "vista3d"):
+            elif self.chamber_backend in ("nvsegment", "nvsegment_ctmr", "vista3d"):
                 default_nv = repo_root / "models" / "nv_segment_ctmr" / "vista3d_pretrained_model" / "model.pt"
                 if not default_nv.is_file():
                     alt_nv = Path("models/nv_segment_ctmr/vista3d_pretrained_model/model.pt")
@@ -250,33 +302,10 @@ class UnifiedAnatomySegmenter:
                         )
                         logger.debug("NVIDIA NV-Segment-CTMR VISTA-3D model loaded.")
                     except Exception as exc:
+                        self._nvsegment_load_error = str(exc)
                         logger.warning("Could not load NV-Segment-CTMR model (%s).", exc)
-
-            elif self.chamber_backend in ("nvsegment_ct", "nvsegment-ct"):
-                default_nv = repo_root / "models" / "nv_segment_ct" / "vista3d_pretrained_model" / "model.pt"
-                if not default_nv.is_file():
-                    alt_nv = Path("models/nv_segment_ct/vista3d_pretrained_model/model.pt")
-                    if alt_nv.is_file():
-                        default_nv = alt_nv.resolve()
-                if default_nv.is_file():
-                    try:
-                        from monai.networks.nets.vista3d import vista3d132
-
-                        nv_net = vista3d132().to(self.device)
-                        nv_ckpt = torch.load(default_nv, map_location=self.device, weights_only=True)
-                        nv_net.load_state_dict(nv_ckpt)
-                        nv_net.eval()
-                        self.nvsegment_ct_model = nv_net
-                        self.nvsegment_ct_inferer = SlidingWindowInfererAdapt(
-                            roi_size=(192, 192, 128),
-                            sw_batch_size=1,
-                            with_coord=True,
-                            overlap=0.25,
-                            padding_mode="replicate",
-                        )
-                        logger.debug("NVIDIA NV-Segment-CT VISTA-3D model loaded.")
-                    except Exception as exc:
-                        logger.warning("Could not load NV-Segment-CT model (%s).", exc)
+                else:
+                    self._nvsegment_load_error = f"Checkpoint not found at {default_nv}"
 
         elif self.backend == "monai":
             # 8-channel anatomy model (0: pericardium, 1: LA, 2: LV, 3: RA, 4: RV, 5: LAD, 6: LCX, 7: RCA)
@@ -497,110 +526,44 @@ class UnifiedAnatomySegmenter:
         arr: np.ndarray,
         spacing: Union[Tuple[float, float, float], Sequence[float]],
     ) -> Optional[np.ndarray]:
-        """Dispatch cardiac chamber segmentation to MONAI WholeBody, TotalSegmentator, NV-Segment-CTMR, or NV-Segment-CT."""
-        ch_backend = getattr(self, "chamber_backend", "monai")
+        """Dispatch cardiac chamber segmentation strictly to the requested backend without silent fallbacks."""
+        ch_backend = validate_chamber_backend(getattr(self, "chamber_backend", "monai"))
+        if max(arr.shape) < 128:
+            # Small synthetic test volumes bypass heavy 3D foundation models
+            return None
+
         if ch_backend in ("nvsegment", "nvsegment_ctmr", "vista3d"):
             nv_res = self._run_nvsegment_segmentation(arr, spacing)
-            if nv_res is not None:
-                return nv_res
-        elif ch_backend in ("nvsegment_ct", "nvsegment-ct"):
-            nv_ct_res = self._run_nvsegment_ct_segmentation(arr, spacing)
-            if nv_ct_res is not None:
-                return nv_ct_res
-        elif ch_backend == "totalsegmentator":
-            totalseg_res = self._run_totalsegmentator(arr, spacing)
-            if totalseg_res is not None:
-                return totalseg_res
-        return self._run_wholebody_segmentation(arr, spacing)
+            if nv_res is None:
+                detail = getattr(self, "_nvsegment_load_error", None) or "NV-Segment-CTMR model not loaded"
+                raise RuntimeError(
+                    f"Requested chamber_backend='{ch_backend}' failed ({detail}). "
+                    "Silent fallback to MONAI WholeBody is disabled. "
+                    "Install weights via 'cardiac-fat-fl download-models --include-nvsegment' "
+                    "or explicitly select '--chamber-backend monai'."
+                )
+            return nv_res
+
+        if ch_backend == "totalsegmentator":
+            return self._run_totalsegmentator(arr, spacing)
+
+        wb_res = self._run_wholebody_segmentation(arr, spacing)
+        if wb_res is None:
+            detail = getattr(self, "_wholebody_load_error", None) or "wholeBody_ct_segmentation model not loaded"
+            raise RuntimeError(
+                f"Requested chamber_backend='{ch_backend}' failed ({detail}). "
+                "Install weights via 'cardiac-fat-fl download-models --include-wholebody'."
+            )
+        return wb_res
 
     def _run_nvsegment_ct_segmentation(
         self,
         arr: np.ndarray,
         spacing: Union[Tuple[float, float, float], Sequence[float]],
     ) -> Optional[np.ndarray]:
-        """Run NVIDIA MedTech NV-Segment-CT (VISTA-3D) to extract cardiac chambers and aorta."""
-        if getattr(self, "nvsegment_ct_model", None) is None or getattr(self, "nvsegment_ct_inferer", None) is None:
-            return None
-        if max(arr.shape) < 128:
-            return None
-
-        import torch.nn.functional as F
-
-        is_xyz = arr.shape[0] > arr.shape[2] and arr.shape[0] >= 256
-        if is_xyz:
-            arr_ras = arr[::-1, ::-1, :].copy()
-        else:
-            arr_ras = arr.transpose(2, 1, 0)[::-1, ::-1, :].copy()
-
-        sp_ras = (float(spacing[0]), float(spacing[1]), float(spacing[2]))
-        target_shape = (
-            max(16, int(round(arr_ras.shape[0] * sp_ras[0] / 1.5))),
-            max(16, int(round(arr_ras.shape[1] * sp_ras[1] / 1.5))),
-            max(16, int(round(arr_ras.shape[2] * sp_ras[2] / 1.5))),
-        )
-
-        with torch.no_grad():
-            t_in = torch.from_numpy(arr_ras).unsqueeze(0).unsqueeze(0).to(self.device, dtype=torch.float32)
-            t_15 = F.interpolate(t_in, size=target_shape, mode="trilinear", align_corners=False)
-
-            p1 = torch.quantile(t_15, 0.01)
-            p99 = torch.quantile(t_15, 0.99)
-            t_15 = torch.clamp((t_15 - p1) / (p99 - p1 + 1e-8), 0.0, 1.0)
-
-            # Class prompts for NV-Segment-CT:
-            # 6: Aorta, 115: Heart (whole organ)
-            classes = torch.tensor([[6], [115]], device=self.device)
-
-            assert self.nvsegment_ct_inferer is not None and self.nvsegment_ct_model is not None
-            with torch.autocast(device_type="cuda" if "cuda" in str(self.device) else "cpu", enabled=("cuda" in str(self.device))):
-                val_out = self.nvsegment_ct_inferer(
-                    t_15,
-                    self.nvsegment_ct_model,
-                    transpose=True,
-                    point_coords=None,
-                    point_labels=None,
-                    class_vector=classes,
-                )
-
-            val_tensor: torch.Tensor = val_out if isinstance(val_out, torch.Tensor) else val_out[0]  # type: ignore[assignment]
-            probs = torch.sigmoid(val_tensor[0])
-            aorta_15 = (probs[0] > 0.5).cpu().numpy()
-            heart_15 = (probs[1] > 0.5).cpu().numpy()
-
-            pred_15 = np.zeros(val_tensor.shape[2:], dtype=np.uint8)
-            pred_15[aorta_15] = 7  # Canonical Aorta
-
-            # Partition heart envelope into 4 chambers using anatomical quadrant spatial layout:
-            h_idx = np.where(heart_15)
-            if len(h_idx[0]) > 0:
-                cx, _cy, cz = float(np.mean(h_idx[0])), float(np.mean(h_idx[1])), float(np.mean(h_idx[2]))
-                gx, gy, gz = np.indices(heart_15.shape)
-
-                # In RAS space:
-                # X: Right -> Left (gx >= cx is Left, gx < cx is Right)
-                # Z: Inferior -> Superior (gz >= cz is Superior/Atrial, gz < cz is Inferior/Ventricular)
-                la_mask = heart_15 & (gx >= cx) & (gz >= cz)
-                lv_mask = heart_15 & (gx >= cx) & (gz < cz)
-                ra_mask = heart_15 & (gx < cx) & (gz >= cz)
-                rv_mask = heart_15 & (gx < cx) & (gz < cz)
-
-                pred_15[la_mask] = 45  # Left Atrium
-                pred_15[lv_mask] = 46  # Left Ventricle
-                pred_15[ra_mask] = 47  # Right Atrium
-                pred_15[rv_mask] = 48  # Right Ventricle
-
-            pred_full = (
-                F.interpolate(torch.from_numpy(pred_15).unsqueeze(0).unsqueeze(0).float().to(self.device), size=arr_ras.shape, mode="nearest")
-                .squeeze(0)
-                .squeeze(0)
-                .to(torch.uint8)
-                .cpu()
-                .numpy()
-            )
-
-        if is_xyz:
-            return pred_full[::-1, ::-1, :]
-        return pred_full[::-1, ::-1, :].transpose(2, 1, 0)
+        """Blocked: NV-Segment-CT lacks native 4-chamber segmentation."""
+        validate_chamber_backend("nvsegment_ct")
+        return None
 
     def _run_nvsegment_segmentation(
         self,
@@ -673,23 +636,121 @@ class UnifiedAnatomySegmenter:
             return pred_full[::-1, ::-1, :]
         return pred_full[::-1, ::-1, :].transpose(2, 1, 0)
 
+    def _find_totalseg_task253_dir(self) -> Optional[Path]:
+        """Locate downloaded TotalSegmentator v1 Task253 nnU-Net trainer directory if present."""
+        rel_model = (
+            Path("totalseg_v1_cardiac")
+            / "Task253_TotalSegmentator_part3_cardiac_1139subj"
+            / "nnUNetTrainerV2_ep4000_nomirror__nnUNetPlansv2.1"
+        )
+        candidates: List[Path] = []
+        env_dir = os.environ.get("TOTALSEG_TASK253_DIR")
+        if env_dir:
+            candidates.append(Path(env_dir))
+        repo_root = Path(__file__).resolve().parents[2]
+        candidates.append(repo_root / "models" / rel_model)
+        candidates.append(Path("models") / rel_model)
+
+        for cand in candidates:
+            if (cand / "fold_0" / "model_final_checkpoint.model").is_file():
+                return cand.resolve()
+        return None
+
+    def _run_totalsegmentator_task253(
+        self,
+        arr_ras: np.ndarray,
+        affine: np.ndarray,
+        task253_dir: Path,
+    ) -> np.ndarray:
+        """Run native TotalSegmentator v1 Task253 cardiac checkpoint via nnU-Net v1."""
+        import tempfile
+        import nibabel as nib
+        from nnunet.inference.predict import predict_from_folder  # pyright: ignore[reportMissingImports]
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            tmp_in_dir = Path(tmp_dir) / "in"
+            tmp_out_dir = Path(tmp_dir) / "out"
+            tmp_in_dir.mkdir(parents=True, exist_ok=True)
+            tmp_out_dir.mkdir(parents=True, exist_ok=True)
+
+            nii = nib.Nifti1Image(arr_ras.astype(np.float32), affine)
+            nib.save(nii, str(tmp_in_dir / "case_0000.nii.gz"))
+
+            predict_from_folder(
+                model=str(task253_dir),
+                input_folder=str(tmp_in_dir),
+                output_folder=str(tmp_out_dir),
+                folds=[0],
+                save_npz=False,
+                num_threads_preprocessing=2,
+                num_threads_nifti_save=1,
+                lowres_segmentations=None,
+                part_id=0,
+                num_parts=1,
+                tta=False,
+                mixed_precision=("cuda" in str(self.device)),
+                overwrite_existing=True,
+                mode="normal",
+                overwrite_all_in_gpu=None,
+                step_size=0.5,
+                checkpoint_name="model_final_checkpoint",
+            )
+
+            out_nii_path = tmp_out_dir / "case.nii.gz"
+            if not out_nii_path.is_file():
+                raise RuntimeError(f"nnU-Net v1 Task253 did not produce expected output file {out_nii_path}.")
+            res_nii = nib.load(str(out_nii_path))
+            res_arr = np.asarray(res_nii.get_fdata(), dtype=np.int32)  # pyright: ignore[reportAttributeAccessIssue]
+
+        mapped = np.zeros_like(res_arr, dtype=np.uint16)
+        for src_id, dst_id in TOTALSEG_TASK253_TO_CANONICAL.items():
+            mapped[res_arr == src_id] = dst_id
+        return mapped
+
     def _run_totalsegmentator(
         self,
         arr: np.ndarray,
         spacing: Union[Tuple[float, float, float], Sequence[float]],
     ) -> Optional[np.ndarray]:
-        """Run TotalSegmentator heartchambers_highres / total task and remap labels."""
+        """Run TotalSegmentator (local v1 Task253 via nnU-Net v1, or v2 heartchambers_highres).
+
+        Raises RuntimeError if neither backend succeeds—never silently falls back to MONAI WholeBody.
+        """
+        if max(arr.shape) < 128:
+            return None
+
+        import tempfile
+        import nibabel as nib
+
+        is_xyz = arr.shape[0] > arr.shape[2] and arr.shape[0] >= 256
+        arr_ras = arr[::-1, ::-1, :].copy() if is_xyz else arr.transpose(2, 1, 0)[::-1, ::-1, :].copy()
+        sx, sy, sz = float(spacing[0]), float(spacing[1]), float(spacing[2])
+        affine = np.diag([sx, sy, sz, 1.0])
+
+        errors: List[str] = []
+
+        # 1. Native local open-source v1 Task253 cardiac checkpoint (downloaded via --include-totalseg)
+        task253_dir = self._find_totalseg_task253_dir()
+        if task253_dir is not None:
+            try:
+                mapped_ras = self._run_totalsegmentator_task253(arr_ras, affine, task253_dir)
+                return mapped_ras[::-1, ::-1, :] if is_xyz else mapped_ras[::-1, ::-1, :].transpose(2, 1, 0)
+            except ImportError as exc:
+                errors.append(
+                    f"Local Task253 checkpoint found at '{task253_dir}', but nnU-Net v1 ('nnunet') is not installed ({exc})."
+                )
+            except Exception as exc:
+                errors.append(f"Local Task253 nnU-Net v1 execution failed ({exc}).")
+        else:
+            errors.append(
+                "Local TotalSegmentator v1 Task253 weights not found (run 'cardiac-fat-fl download-models --include-totalseg')."
+            )
+
+        # 2. TotalSegmentator v2 licensed 'heartchambers_highres' task
         try:
-            import tempfile
-            import nibabel as nib
             from totalsegmentator.python_api import totalsegmentator  # pyright: ignore[reportMissingImports]
 
-            is_xyz = arr.shape[0] > arr.shape[2] and arr.shape[0] >= 256
-            arr_zyx = arr.transpose(2, 1, 0) if is_xyz else arr
-            sx, sy, sz = float(spacing[0]), float(spacing[1]), float(spacing[2])
-            affine = np.diag([sx, sy, sz, 1.0])
-            nii = nib.Nifti1Image(arr_zyx.transpose(2, 1, 0), affine)
-
+            nii = nib.Nifti1Image(arr_ras.astype(np.float32), affine)
             with tempfile.TemporaryDirectory() as tmp_dir:
                 tmp_in = Path(tmp_dir) / "ct.nii.gz"
                 tmp_out = Path(tmp_dir) / "totalseg.nii.gz"
@@ -703,21 +764,24 @@ class UnifiedAnatomySegmenter:
                     quiet=True,
                 )
 
-                if tmp_out.is_file():
-                    res_nii = nib.load(str(tmp_out))
-                    res_arr = np.asarray(res_nii.get_fdata(), dtype=np.int32)  # pyright: ignore[reportAttributeAccessIssue]
-                    mapped = np.zeros_like(res_arr, dtype=np.uint16)
-                    # Remap TotalSegmentator heartchambers_highres to canonical labels:
-                    # 1: Myocardium (44), 2: Left Atrium (45), 3: Left Ventricle (46),
-                    # 4: Right Atrium (47), 5: Right Ventricle (48), 6: Aorta (7), 7: Pulmonary Artery (49)
-                    ch_map = {1: 44, 2: 45, 3: 46, 4: 47, 5: 48, 6: 7, 7: 49}
-                    for src_id, dst_id in ch_map.items():
-                        mapped[res_arr == src_id] = dst_id
-                    return mapped.transpose(2, 1, 0) if not is_xyz else mapped
+                if not tmp_out.is_file():
+                    raise RuntimeError("TotalSegmentator v2 heartchambers_highres produced no output mask.")
+                res_nii = nib.load(str(tmp_out))
+                res_arr = np.asarray(res_nii.get_fdata(), dtype=np.int32)  # pyright: ignore[reportAttributeAccessIssue]
+                mapped_ras = np.zeros_like(res_arr, dtype=np.uint16)
+                for src_id, dst_id in TOTALSEG_V2_HEARTCHAMBERS_TO_CANONICAL.items():
+                    mapped_ras[res_arr == src_id] = dst_id
+                return mapped_ras[::-1, ::-1, :] if is_xyz else mapped_ras[::-1, ::-1, :].transpose(2, 1, 0)
         except Exception as exc:
-            logger.warning("TotalSegmentator execution failed (%s); falling back to MONAI WholeBody.", exc)
-            return None
-        return None
+            errors.append(f"TotalSegmentator v2 'heartchambers_highres' failed ({exc}).")
+
+        raise RuntimeError(
+            "Requested chamber_backend='totalsegmentator' could not execute. "
+            "Silent fallback to MONAI WholeBody is disabled. Details: "
+            + " | ".join(errors)
+            + " Install nnU-Net v1 ('nnunet') to run local Task253 weights, configure a TotalSegmentator v2 "
+            "heartchambers_highres license, or explicitly choose '--chamber-backend monai' or '--chamber-backend nvsegment_ctmr'."
+        )
 
     def _run_wholebody_segmentation(
         self,

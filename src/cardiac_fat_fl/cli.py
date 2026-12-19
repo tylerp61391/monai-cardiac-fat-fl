@@ -6,6 +6,7 @@ CSV export, and federated training routines matching the MGH CardiacFatQuant spe
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 from concurrent.futures import ProcessPoolExecutor, as_completed
@@ -76,7 +77,10 @@ def _process_one_participant(task: Tuple[Any, ...], preloaded_ct=None) -> dict:
         anatomy = data_dict.get("anatomy_masks")
 
         if scan_path.is_dir():
-            participant_dir = scan_path.parent if (scan_path.parent.name == pid or scan_path.parent == source_dir) else scan_path
+            if scan_path.parent.name == pid and (scan_path.parent != source_dir or scan_path.name != pid):
+                participant_dir = scan_path.parent
+            else:
+                participant_dir = scan_path
         else:
             participant_dir = scan_path.parent
 
@@ -123,8 +127,6 @@ def _process_one_participant(task: Tuple[Any, ...], preloaded_ct=None) -> dict:
 
             if chamber_backend in ("nvsegment", "nvsegment_ctmr", "vista3d"):
                 tot_filename = "nv_segment_ctmr_masks.seg.nrrd"
-            elif chamber_backend in ("nvsegment_ct", "nvsegment-ct"):
-                tot_filename = "nv_segment_ct_masks.seg.nrrd"
             elif chamber_backend == "totalsegmentator":
                 tot_filename = "totalsegmentator_1-5mm_masks.seg.nrrd"
             else:
@@ -231,7 +233,7 @@ def quantify(
         "monai",
         "--chamber-backend",
         "-cb",
-        help="Cardiac chamber segmentation engine: 'monai' (SegResNet 1.5mm), 'totalsegmentator' (nnU-Net), 'nvsegment' / 'nvsegment_ctmr' (NV-Segment-CTMR VISTA-3D), or 'nvsegment_ct' (NV-Segment-CT VISTA-3D).",
+        help="Cardiac chamber segmentation engine: 'monai' (SegResNet 1.5mm), 'nvsegment_ctmr' (NV-Segment-CTMR VISTA-3D 4-chamber), or 'totalsegmentator' (Task253 nnU-Net v1 or licensed v2 heartchambers_highres).",
     ),
     limit: Optional[int] = typer.Option(
         None,
@@ -258,8 +260,14 @@ def quantify(
 ) -> None:
     """Execute end-to-end quantification across participants in source_dir."""
     import pandas as pd
-    from cardiac_fat_fl.anatomy_segmenter import UnifiedAnatomySegmenter
+    from cardiac_fat_fl.anatomy_segmenter import UnifiedAnatomySegmenter, validate_chamber_backend
     from cardiac_fat_fl.discovery import discover_participants
+
+    try:
+        chamber_backend = validate_chamber_backend(chamber_backend)
+    except ValueError as exc:
+        console.print(f"[bold red]Invalid --chamber-backend:[/bold red] {exc}")
+        raise typer.Exit(code=1)
     from cardiac_fat_fl.hardware import (
         detect_hardware,
         display_hardware_summary,
@@ -369,12 +377,11 @@ def quantify(
         _warm_key = (float(pvat_radius), str(model_path) if model_path is not None else "", chamber_backend)
         if _warm_key not in _WORKER_CACHE:
             mask_tx = ComputeEatPvatMasksd(keys=["image"], pvat_radial_distance_mm=pvat_radius)
-            if model_path is not None:
-                mask_tx._segmenter = UnifiedAnatomySegmenter(
-                    model_path=model_path,
-                    backend="onnx" if str(model_path).endswith(".onnx") else "heuristic",
-                    chamber_backend=chamber_backend,
-                )
+            mask_tx._segmenter = UnifiedAnatomySegmenter(
+                model_path=model_path,
+                backend="onnx" if model_path is not None and str(model_path).endswith(".onnx") else "auto",
+                chamber_backend=chamber_backend,
+            )
             _WORKER_CACHE[_warm_key] = (mask_tx, QuantifyAdiposeMetricsd(keys=["image"]))
 
         max_prefetch = max(2, actual_workers * 2)
@@ -782,7 +789,7 @@ def download_models_cmd(
     include_nvsegment: bool = typer.Option(
         False,
         "--include-nvsegment",
-        help="Download and verify NVIDIA-MedTech NV-Segment-CT and NV-Segment-CTMR (VISTA-3D) foundation models from Hugging Face.",
+        help="Download and verify NVIDIA-MedTech NV-Segment-CTMR (VISTA-3D 4-chamber) foundation model from Hugging Face.",
     ),
     include_totalseg: bool = typer.Option(
         False,
@@ -794,10 +801,10 @@ def download_models_cmd(
         "--include-nvreason",
         help="Download and verify NVIDIA NV-Reason-CT 3D Vision-Language model (Qwen3.5-4B + 3D ViT) from Hugging Face.",
     ),
-    nvreason_dir: Path = typer.Option(
-        Path(r"E:\models\NV-Reason-CT"),
+    nvreason_dir: Optional[Path] = typer.Option(
+        None,
         "--nvreason-dir",
-        help="Destination directory for NV-Reason-CT model weights (defaults to E:\\models\\NV-Reason-CT).",
+        help="Destination directory for NV-Reason-CT model weights (defaults to $NV_REASON_MODEL_DIR or <output-dir>/NV-Reason-CT).",
     ),
     include_all: bool = typer.Option(
         False,
@@ -868,11 +875,11 @@ def download_models_cmd(
             console.print(f"[yellow]Could not download {model_name} from {url}: {e}[/yellow]")
             console.print("[dim]Note: Ensure release assets are published or specify custom --repo / --tag.[/dim]")
 
-    # Verify or download NVIDIA NGC wholeBody_ct_segmentation bundle
+    # Verify or download NVIDIA NGC / MONAI Model Zoo wholeBody_ct_segmentation bundle
     wb_target = output_dir / "wholeBody_ct_segmentation" / "models" / "model.pt"
     wb_hash = KNOWN_MODEL_SHA256["wholeBody_ct_segmentation/models/model.pt"]
 
-    if include_wholebody:
+    if include_wholebody or include_all:
         if wb_target.exists() and not force:
             if not skip_verify:
                 if _verify_model_file_sha256(wb_target, wb_hash):
@@ -882,26 +889,34 @@ def download_models_cmd(
             else:
                 console.print(f"[green]NGC WholeBody model already present:[/green] {wb_target}")
         else:
-            console.print("[cyan]Downloading monai_wholebody_ct_segmentation from NVIDIA NGC / MONAI Model Zoo...[/cyan]")
+            console.print("[cyan]Downloading wholeBody_ct_segmentation from MONAI Model Zoo...[/cyan]")
             try:
                 import monai.bundle
                 download_fn = getattr(monai.bundle, "download")
-                download_fn(
-                    name="monai_wholebody_ct_segmentation",
-                    bundle_dir=output_dir,
-                )
+                try:
+                    download_fn(
+                        name="wholeBody_ct_segmentation",
+                        bundle_dir=output_dir,
+                        source="github",
+                    )
+                except Exception:
+                    download_fn(
+                        name="wholeBody_ct_segmentation",
+                        bundle_dir=output_dir,
+                        source="monaihosting",
+                    )
                 if not skip_verify and wb_target.exists():
                     if _verify_model_file_sha256(wb_target, wb_hash):
-                        console.print("[bold green]Integrity verified:[/bold green] NGC WholeBody model.pt SHA-256 matches official release digest.")
+                        console.print("[bold green]Integrity verified:[/bold green] wholeBody_ct_segmentation model.pt SHA-256 matches official release digest.")
                     else:
-                        console.print("[bold red]Security Error: Checksum mismatch for NGC WholeBody model.pt![/bold red]")
+                        console.print("[bold red]Security Error: Checksum mismatch for wholeBody_ct_segmentation model.pt![/bold red]")
                         wb_target.unlink(missing_ok=True)
                         raise typer.Exit(code=1)
-                console.print(f"[bold green]Successfully installed NGC bundle to:[/bold green] {output_dir / 'wholeBody_ct_segmentation'}")
+                console.print(f"[bold green]Successfully installed MONAI WholeBody bundle to:[/bold green] {output_dir / 'wholeBody_ct_segmentation'}")
             except typer.Exit:
                 raise
             except Exception as e:
-                console.print(f"[yellow]Could not download monai_wholebody_ct_segmentation bundle: {e}[/yellow]")
+                console.print(f"[yellow]Could not download wholeBody_ct_segmentation bundle: {e}[/yellow]")
     elif wb_target.exists():
         if not skip_verify:
             if _verify_model_file_sha256(wb_target, wb_hash):
@@ -917,9 +932,7 @@ def download_models_cmd(
                 else:
                     console.print(f"[bold red]Warning: Integrity mismatch for NGC WholeBody low-res model:[/bold red] {wb_low_target}.")
 
-    # 3. NVIDIA-MedTech NV-Segment Foundation Models (NV-Segment-CT and NV-Segment-CTMR)
-    nv_ct_target = output_dir / "nv_segment_ct" / "vista3d_pretrained_model" / "model.pt"
-    nv_ct_hash = KNOWN_MODEL_SHA256["nv_segment_ct/vista3d_pretrained_model/model.pt"]
+    # 3. NVIDIA-MedTech NV-Segment-CTMR 4-Chamber Foundation Model (VISTA-3D)
     nv_ctmr_target = output_dir / "nv_segment_ctmr" / "vista3d_pretrained_model" / "model.pt"
     nv_ctmr_hash = KNOWN_MODEL_SHA256["nv_segment_ctmr/vista3d_pretrained_model/model.pt"]
 
@@ -927,20 +940,11 @@ def download_models_cmd(
         try:
             from huggingface_hub import snapshot_download
 
-            if not nv_ct_target.exists() or force:
-                console.print("[cyan]Downloading nvidia/NV-Segment-CT from Hugging Face...[/cyan]")
-                snapshot_download(repo_id="nvidia/NV-Segment-CT", local_dir=str(output_dir / "nv_segment_ct"))  # nosec B615
             if not nv_ctmr_target.exists() or force:
                 console.print("[cyan]Downloading nvidia/NV-Segment-CTMR from Hugging Face...[/cyan]")
                 snapshot_download(repo_id="nvidia/NV-Segment-CTMR", local_dir=str(output_dir / "nv_segment_ctmr"))  # nosec B615
         except Exception as exc:
-            console.print(f"[yellow]Could not download NV-Segment models from Hugging Face: {exc}[/yellow]")
-
-    if nv_ct_target.exists():
-        if not skip_verify and _verify_model_file_sha256(nv_ct_target, nv_ct_hash):
-            console.print(f"[green]NV-Segment-CT model verified:[/green] {nv_ct_target} [dim](SHA-256 valid)[/dim]")
-        elif not skip_verify:
-            console.print(f"[bold red]Warning: Integrity mismatch for NV-Segment-CT:[/bold red] {nv_ct_target}.")
+            console.print(f"[yellow]Could not download NV-Segment-CTMR model from Hugging Face: {exc}[/yellow]")
 
     if nv_ctmr_target.exists():
         if not skip_verify and _verify_model_file_sha256(nv_ctmr_target, nv_ctmr_hash):
@@ -974,18 +978,23 @@ def download_models_cmd(
         elif not skip_verify:
             console.print(f"[bold red]Warning: Integrity mismatch for TotalSegmentator model:[/bold red] {ts_target}.")
 
-    # 5. NVIDIA NV-Reason-CT 3D Vision-Language Foundation Model
+    # 5. NVIDIA NV-Reason-CT 3D Vision-Language Foundation Model (Experimental / RUO)
+    resolved_nvreason_dir = (
+        nvreason_dir.expanduser()
+        if nvreason_dir is not None
+        else Path(os.environ.get("NV_REASON_MODEL_DIR", str(output_dir / "NV-Reason-CT"))).expanduser()
+    )
     if include_nvreason:
-        console.print(f"[cyan]Downloading nvidia/NV-Reason-CT to {nvreason_dir}...[/cyan]")
+        console.print(f"[cyan]Downloading nvidia/NV-Reason-CT to {resolved_nvreason_dir}...[/cyan]")
         try:
             from huggingface_hub import snapshot_download
-            nvreason_dir.mkdir(parents=True, exist_ok=True)
-            snapshot_download(repo_id="nvidia/NV-Reason-CT", local_dir=str(nvreason_dir))  # nosec B615
-            console.print(f"[bold green]Successfully installed NV-Reason-CT to:[/bold green] {nvreason_dir}")
+            resolved_nvreason_dir.mkdir(parents=True, exist_ok=True)
+            snapshot_download(repo_id="nvidia/NV-Reason-CT", local_dir=str(resolved_nvreason_dir))  # nosec B615
+            console.print(f"[bold green]Successfully installed NV-Reason-CT to:[/bold green] {resolved_nvreason_dir}")
         except Exception as exc:
             console.print(f"[yellow]Could not download NV-Reason-CT from Hugging Face: {exc}[/yellow]")
-    elif (nvreason_dir / "model.safetensors").exists():
-        console.print(f"[green]NVIDIA NV-Reason-CT model present:[/green] {nvreason_dir / 'model.safetensors'} [dim]({(nvreason_dir / 'model.safetensors').stat().st_size / 1e9:.2f} GB)[/dim]")
+    elif (resolved_nvreason_dir / "model.safetensors").exists():
+        console.print(f"[green]NVIDIA NV-Reason-CT model present:[/green] {resolved_nvreason_dir / 'model.safetensors'} [dim]({(resolved_nvreason_dir / 'model.safetensors').stat().st_size / 1e9:.2f} GB)[/dim]")
 
     # 6. Federated consensus checkpoint
     fl_target = output_dir / "federated" / "FL_global_model.pt"
@@ -1449,7 +1458,7 @@ def report_cmd(
     vlm_model_dir: Optional[Path] = typer.Option(
         None,
         "--vlm-model-dir",
-        help="Custom path to NV-Reason-CT model directory (defaults to E:\\models\\NV-Reason-CT or NV_REASON_MODEL_DIR).",
+        help="Custom path to NV-Reason-CT model directory (defaults to $NV_REASON_MODEL_DIR or models/NV-Reason-CT).",
     ),
     limit: Optional[int] = typer.Option(
         None,
@@ -1578,14 +1587,20 @@ def report_cmd(
             console.print(f"\n[bold green]Cohort reports complete:[/bold green] {gen_count} generated, {skip_count} skipped, {err_count} errors.")
             return
 
+    mask_spacing: Optional[Tuple[float, float, float]] = None
     if found_seg:
         try:
             mask_meta = read_nrrd_as_metatensor(found_seg)
             mask_np = mask_meta.cpu().numpy() if hasattr(mask_meta, "cpu") else np.asarray(mask_meta)
+            if "spacing" in mask_meta.meta and len(mask_meta.meta["spacing"]) >= 3:
+                sp = mask_meta.meta["spacing"]
+                mask_spacing = (float(sp[0]), float(sp[1]), float(sp[2]))
         except Exception as exc:
             console.print(f"[yellow]Warning: Could not load segmentation mask: {exc}[/yellow]")
 
     # Find CT scan
+    from cardiac_fat_fl.discovery import _find_dicom_series_dir, is_dicom_file, list_dicom_files
+
     ct_candidates = [
         resolved_input / "img.nrrd",
         resolved_input / "scan.nrrd",
@@ -1595,20 +1610,41 @@ def report_cmd(
     found_ct = next((c for c in ct_candidates if c.exists()), None)
     if not found_ct:
         # Check if resolved_input is itself a scan file
-        if resolved_input.is_file() and resolved_input.suffix.lower() in [".nrrd", ".nii", ".gz", ".dcm"]:
+        if resolved_input.is_file() and (
+            resolved_input.suffix.lower() in [".nrrd", ".nii", ".gz", ".dcm"] or is_dicom_file(resolved_input)
+        ):
             found_ct = resolved_input
-        else:
-            # Check for DICOM folder
-            dcm_files = list(resolved_input.glob("*.dcm"))
-            if dcm_files:
-                found_ct = resolved_input
+        elif resolved_input.is_dir():
+            # Check for DICOM folder (.dcm or extensionless DICM slices, direct or 1-level nested)
+            found_ct = _find_dicom_series_dir(resolved_input)
+
+    voxel_spacing_mm: Optional[Tuple[float, float, float]] = mask_spacing
+    slice_thickness_mm: Optional[float] = mask_spacing[2] if mask_spacing is not None else None
+    source_ct_dcm: Optional[Any] = None
 
     if found_ct:
         try:
             ct_meta = read_medical_image_as_metatensor(found_ct)
             ct_image_np = ct_meta.cpu().numpy() if hasattr(ct_meta, "cpu") else np.asarray(ct_meta)
+            if "spacing" in ct_meta.meta and len(ct_meta.meta["spacing"]) >= 3:
+                sp = ct_meta.meta["spacing"]
+                voxel_spacing_mm = (float(sp[0]), float(sp[1]), float(sp[2]))
+                slice_thickness_mm = float(sp[2])
         except Exception as exc:
             console.print(f"[yellow]Warning: Could not load CT volume: {exc}[/yellow]")
+
+        if found_ct.is_dir():
+            dcm_files = list_dicom_files(found_ct)
+            if dcm_files:
+                try:
+                    import pydicom
+
+                    source_ct_dcm = pydicom.dcmread(str(dcm_files[0]), stop_before_pixels=True)
+                    raw_st = getattr(source_ct_dcm, "SliceThickness", None)
+                    if raw_st is not None and slice_thickness_mm is None:
+                        slice_thickness_mm = float(raw_st)
+                except Exception:
+                    source_ct_dcm = None
 
     target_out = output_dir if output_dir is not None else (resolved_input if resolved_input.is_dir() else resolved_input.parent / "report")
     target_out.mkdir(parents=True, exist_ok=True)
@@ -1645,8 +1681,11 @@ def report_cmd(
         image=ct_image_np,
         mask=mask_np,
         participant_id=pid,
+        source_ct_dcm=source_ct_dcm,
         ohif_viewer_url=f"http://127.0.0.1:8000/patient/{pid}/",
         ai_reasoning_narrative=ai_narrative,
+        slice_thickness_mm=slice_thickness_mm,
+        voxel_spacing_mm=voxel_spacing_mm,
     )
 
     console.print("\n[bold green]Report bundle successfully generated:[/bold green]")

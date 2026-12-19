@@ -14,12 +14,24 @@ import re
 from typing import Any, Dict, Optional
 import torch
 
-DEFAULT_MODEL_DIR = Path(os.environ.get("NV_REASON_MODEL_DIR", r"E:\models\NV-Reason-CT"))
+def get_default_nv_reason_model_dir() -> Path:
+    """Return the OS-agnostic default directory for NV-Reason-CT weights.
+
+    Respects the ``NV_REASON_MODEL_DIR`` environment variable when set; otherwise
+    defaults to ``<repo_root>/models/NV-Reason-CT``.
+    """
+    env_dir = os.environ.get("NV_REASON_MODEL_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser()
+    return Path(__file__).resolve().parents[2] / "models" / "NV-Reason-CT"
+
+
+DEFAULT_MODEL_DIR = get_default_nv_reason_model_dir()
 
 
 def is_nv_reason_available(model_dir: Optional[Path] = None) -> bool:
     """Check if NV-Reason-CT model weights and CUDA dependencies are present."""
-    path = Path(model_dir) if model_dir else DEFAULT_MODEL_DIR
+    path = Path(model_dir).expanduser() if model_dir else get_default_nv_reason_model_dir()
     if not path.exists():
         return False
     weights_file = path / "model.safetensors"
@@ -132,19 +144,21 @@ def generate_nv_reason_narrative(
     Args:
         ct_path: Path to input 3D CT volume (.nrrd, .nii, or .nii.gz).
         metrics: 19-column clinical metrics dictionary.
-        model_dir: Directory containing model weights (defaults to E:\\models\\NV-Reason-CT).
+        model_dir: Directory containing model weights (defaults to $NV_REASON_MODEL_DIR or models/NV-Reason-CT).
         mode: "structured" (fast ~13s report) or "reasoning" (deep dictation).
         max_new_tokens: Maximum tokens to generate.
 
     Returns:
-        Generated text string containing clinical findings and impression.
+        Generated text string containing experimental VLM findings and impression (Research Use Only).
     """
-    model_path = Path(model_dir) if model_dir else DEFAULT_MODEL_DIR
+    model_path = Path(model_dir).expanduser() if model_dir else get_default_nv_reason_model_dir()
     if not is_nv_reason_available(model_path):
         raise RuntimeError(
             f"NV-Reason-CT model not found at {model_path} or CUDA GPU unavailable."
         )
 
+    # Prevent newer transformers releases from fetching untrusted remote Hub kernels
+    os.environ.setdefault("USE_HUB_KERNELS", "NO")
     from transformers import AutoModelForImageTextToText, AutoProcessor  # pyright: ignore[reportMissingImports]
 
     # Pre-clean CUDA memory

@@ -6,14 +6,14 @@ This document is automatically loaded into agent context. It provides the codeba
 
 ## 1. Project Overview & Architecture
 
-`monai-cardiac-fat-fl` modernizes the foundational Harvard / MGH `CardiacFatQuant` pipeline into a unified **Python 3.11+ MONAI / PyTorch** and **NVIDIA FLARE 2.5+** federated learning system with embedded **OHIF v3.13** zero-footprint web visualization and **FDA Class II 510(k) SaMD** regulatory traceability.
+`monai-cardiac-fat-fl` modernizes the foundational Harvard / MGH `CardiacFatQuant` pipeline into a unified **Python 3.11+ MONAI / PyTorch** and **NVIDIA FLARE 2.5+** federated learning system with embedded **OHIF v3.13** zero-footprint web visualization and **Research Use Only (RUO)** SaMD traceability templates.
 
 - **Core Task**: Automated 3D segmentation and volumetric/attenuation quantification of Epicardial Adipose Tissue (EAT) and Pericoronary Adipose Tissue (PVAT) from cardiac CT scans.
 - **Validation Scale & Parity**: Extensively validated across $N=1,000$ patient scans from the Stanford AIMI COCA cohort (both ECG-gated calcium scoring and non-gated routine chest CT across all 5 Agatston CAC risk tiers). Achieves **100.0% exact bitwise mathematical and clinical equivalence on identical anatomical inputs** ($\Delta = 0.00\text{ cm}^3, \Delta = 0.00\text{ HU}$, $\text{ICC} = 1.0000$, $\kappa = 1.0000$).
-- **FDA SaMD Regulatory Traceability**: Compliant with **IEC 62304 Class B** software lifecycle traceability, **ISO 14971** FMEA risk controls, **FDA PCCP** federated update bounds, automated 1-click **Design History File (DHF)** PDF/JSON export (`regulatory-export`), and **FDA Section 524B** CycloneDX SBOM auditing.
+- **Path Toward SaMD Regulatory Traceability (RUO)**: Prototype traceability templates aligned with **IEC 62304** requirement-to-test mapping, **ISO 14971** FMEA risk controls, **FDA PCCP** federated update bounds, 1-click **Design History File (DHF)** template PDF/JSON export (`regulatory-export`), and CycloneDX SBOM auditing *(Research Use Only — not FDA-cleared)*.
 - **Privacy & HIPAA Compliance**: Strict dual-mode boundary (clinical identified vs. research de-identified), pre-flight 18-attribute PHI auditor (`deid-audit`), and native RSNA Anonymizer V19 XML/JSON engine (`anonymize`).
 - **Privacy & FL**: Coordinates multi-hospital federated model distillation (FedProx + FedBN) and cohort moment aggregation (Welford) with zero patient DICOM/image transfer.
-- **AI Radiologist Reasoning**: Integrated with **NVIDIA NV-Reason-CT** (3D ViT + Qwen3.5-4B autoregressive clinical narrative).
+- **Experimental 3D VLM Narratives (RUO)**: Optional **NVIDIA NV-Reason-CT** (3D ViT + Qwen3.5-4B) experimental draft generator with explicit RUO limited-FOV hallucination guardrails.
 - **Visualization & PACS**: Converts studies into web-ready DICOM + DICOM-SEG volumes served via a local DCM4CHEE-compatible static JSON-DICOM server for interactive OHIF 2D MPR and 3D Slicer rendering.
 - **PACS Archive Push & HL7 FHIR Bridge**: Natively exports and transmits standard multi-frame DICOM-SEG (`1.2.840.10008.5.1.4.1.1.66.4`), DICOM-SR TID 1500 (`1.2.840.10008.5.1.4.1.1.88.34`), DICOM Encapsulated PDF (`1.2.840.10008.5.1.4.1.1.104.1`), and CT volumes to institutional PACS via DICOMweb (STOW-RS) and DIMSE (C-STORE), integrating directly with hospital HL7 FHIR R4/R5 interoperability buses (DiagnosticReport, DocumentReference, Observation).
 - **MONAI Deploy & Kubernetes**: Turnkey MONAI Deploy Application Package (MAP) with 3-operator DAG (`monai_deploy.py`), Docker Compose PACS testbed (`deploy/`), and Kubernetes hospital cluster manifests (`k8s/`).
@@ -120,11 +120,11 @@ When a user provides a CT scan or participant directory and asks to process and 
 
 ### Recipe 2: Anatomy Segmentation Provenance & Chamber Backend
 
-- Chamber backends selectable via `--chamber-backend monai|totalsegmentator|nvsegment|nvsegment_ct` (default: `monai`):
-  - **`monai`**: NGC `monai_wholebody_ct_segmentation` (1.5 mm isotropic SegResNet). License-free, 100% open-source native PyTorch GPU execution without subprocess overhead.
-  - **`totalsegmentator`**: TotalSegmentator (1.5 mm nnU-Net). Replicates original Harvard manuscript segmentation using official open-source `Task253_part3_cardiac` checkpoint (`models/totalseg_v1_cardiac`, SHA-256 `6fcd6e71...`) or TotalSegmentator v2 licensed tasks.
+- Chamber backends selectable via `--chamber-backend monai|nvsegment_ctmr|totalsegmentator` (default: `monai`; no silent fallbacks on missing weights/licenses):
+  - **`monai`**: MONAI Model Zoo `wholeBody_ct_segmentation` (1.5 mm isotropic SegResNet). License-free, 100% open-source native PyTorch GPU execution without subprocess overhead.
+  - **`totalsegmentator`**: TotalSegmentator (1.5 mm nnU-Net). Runs local open-source v1 `Task253_part3_cardiac` (`models/totalseg_v1_cardiac`, SHA-256 `6fcd6e71...`) via `nnunet` v1 when installed, or licensed TotalSegmentator v2 `heartchambers_highres`; fails explicitly if neither succeeds.
   - **`nvsegment` / `nvsegment_ctmr`**: NVIDIA-MedTech `NV-Segment-CTMR` (VISTA-3D 346-class foundation model). Native 4-chamber CT+MR dual foundation model prompting classes `[6, 149, 151, 152, 153, 154]`.
-  - **`nvsegment_ct`**: NVIDIA-MedTech `NV-Segment-CT` (VISTA-3D 133-class CT-dedicated foundation model). Fast, low-VRAM CT foundation model prompting aorta `6` and whole heart envelope `115`, combined with 4-quadrant anatomical chamber partitioning.
+  - **`nvsegment_ct` (Disabled)**: Explicitly blocked with `ValueError` for regional EAT/PVAT because it predicts only whole-heart + aorta and cannot reliably localize individual chambers or coronary sulci.
   - All backends map to standard anatomical labels: Aorta (`7`), Myocardium (`44`), Left Atrium (`45`), Left Ventricle (`46`), Right Atrium (`47`), Right Ventricle (`48`), Pulmonary Artery (`49`).
 - Across ALL tracks, the outer pericardium envelope is segmented via converted zero-drift DeepHeartSeg ONNX weights with physical millimeter spacing curation (`heart.seg.nrrd`), ensuring clinical envelope invariance.
 - Coronary sulci centerlines (LAD `1`, LCX `2`, RCA `3`) are derived geometrically from chamber boundary grooves and exported separately as `coronary_sulci.seg.nrrd`.

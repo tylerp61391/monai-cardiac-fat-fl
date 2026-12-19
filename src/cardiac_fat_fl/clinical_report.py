@@ -22,7 +22,7 @@ import io
 import logging
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
 import pydicom
@@ -44,6 +44,7 @@ logger = logging.getLogger("cardiac_fat_fl.clinical_report")
 CRISP_CT_INFLAMMATION_HU_THRESHOLD = -70.1  # PVAT HU > -70.1 indicates active vascular inflammation
 EAT_VOLUME_NORMAL_MAX_CM3 = 100.0           # < 100 cm3: Normal
 EAT_VOLUME_MODERATE_MAX_CM3 = 125.0         # 100 - 125 cm3: Moderate; > 125 cm3: Elevated / High MACE risk
+SLICE_THICKNESS_WARNING_THRESHOLD_MM = 1.5  # Thick slices (>1.5 mm) induce z-axis partial-volume PVAT HU drift
 
 # Compartment Colors for MPR Overlays (RGB + Alpha) - Synchronized with OHIF v3.13 and 3D Slicer DICOM-SEG
 COMPARTMENT_COLORS: Dict[int, Tuple[int, int, int]] = {
@@ -71,21 +72,49 @@ class RiskEvaluation:
     narrative_summary: str
     structured_findings_text: str
     ai_reasoning_narrative: Optional[str] = None
+    slice_thickness_mm: Optional[float] = None
+    voxel_spacing_mm: Optional[Tuple[float, float, float]] = None
+    slice_thickness_warning: Optional[str] = None
 
 
 def evaluate_clinical_risk(
     metrics: Dict[str, float],
     ai_reasoning_narrative: Optional[str] = None,
+    slice_thickness_mm: Optional[float] = None,
+    voxel_spacing_mm: Optional[Sequence[float]] = None,
 ) -> RiskEvaluation:
     """Assess clinical cardiovascular risk based on EAT volume and PVAT attenuation.
 
     Applies the validated CRISP-CT criteria (Oikonomou et al., The Lancet 2018):
       - PVAT Mean Attenuation > -70.1 HU indicates active vascular inflammation.
       - EAT Total Volume > 125 cm3 indicates significant adipose burden and elevated MACE risk.
+      - Flags a partial-volume calibration warning when slice thickness exceeds 1.5 mm.
     """
     if ai_reasoning_narrative:
         from cardiac_fat_fl.nv_reason_reporter import clean_vlm_narrative
         ai_reasoning_narrative = clean_vlm_narrative(ai_reasoning_narrative)
+
+    resolved_spacing: Optional[Tuple[float, float, float]] = None
+    if voxel_spacing_mm is not None and len(voxel_spacing_mm) >= 3:
+        resolved_spacing = (
+            float(voxel_spacing_mm[0]),
+            float(voxel_spacing_mm[1]),
+            float(voxel_spacing_mm[2]),
+        )
+    resolved_thickness = (
+        float(slice_thickness_mm)
+        if slice_thickness_mm is not None and np.isfinite(float(slice_thickness_mm)) and float(slice_thickness_mm) > 0
+        else (resolved_spacing[2] if resolved_spacing is not None and resolved_spacing[2] > 0 else None)
+    )
+    thickness_warning: Optional[str] = None
+    if resolved_thickness is not None and resolved_thickness > SLICE_THICKNESS_WARNING_THRESHOLD_MM:
+        thickness_warning = (
+            f"Slice-thickness calibration warning ({resolved_thickness:.2f} mm > "
+            f"{SLICE_THICKNESS_WARNING_THRESHOLD_MM:.1f} mm): thick-slice reconstructions introduce z-axis "
+            f"partial-volume averaging that shifts PVAT attenuation upward (typically +1.9 to +3.4 HU) and may "
+            f"reclassify borderline vessels across the thin-slice CRISP-CT -70.1 HU cutoff. Lock reconstruction "
+            f"thickness for longitudinal and multi-site comparisons."
+        )
 
     eat_vol = metrics.get(f"{ReportedRegion.EAT_TOTAL} Volume (cm3)", 0.0)
     if np.isnan(eat_vol):
@@ -157,9 +186,22 @@ def evaluate_clinical_risk(
     lcx_hu_str = f"{vessel_risks['LCX']['mean_hu']:.1f} HU" if not np.isnan(vessel_risks['LCX']['mean_hu']) else "N/A"
     rca_hu_str = f"{vessel_risks['RCA']['mean_hu']:.1f} HU" if not np.isnan(vessel_risks['RCA']['mean_hu']) else "N/A"
 
+    thickness_lines = ""
+    if resolved_thickness is not None:
+        if resolved_spacing is not None:
+            thickness_lines += (
+                f"- Reconstruction Geometry: {resolved_thickness:.3g} mm slice thickness "
+                f"(voxel spacing {resolved_spacing[0]:.3f} x {resolved_spacing[1]:.3f} x {resolved_spacing[2]:.3f} mm)\n"
+            )
+        else:
+            thickness_lines += f"- Reconstruction Slice Thickness: {resolved_thickness:.3g} mm\n"
+    if thickness_warning:
+        thickness_lines += f"- CALIBRATION CAVEAT: {thickness_warning}\n"
+
     structured_findings_text = (
         f"QUANTITATIVE CARDIAC ADIPOSE & INFLAMMATION AI ANALYSIS:\n"
         f"- Overall Biomarker Triage: {overall_tier}\n"
+        f"{thickness_lines}"
         f"- Total Epicardial Fat (EAT) Volume: {eat_vol:.1f} cm3 ({eat_category} burden, ~{eat_percentile}th %ile)\n"
         f"- Total EAT Mean Attenuation: {eat_hu:.1f} HU\n"
         f"- Pericoronary Fat Attenuation (CRISP-CT active inflammation threshold: > -70.1 HU):\n"
@@ -179,6 +221,9 @@ def evaluate_clinical_risk(
         narrative_summary=narrative_summary,
         structured_findings_text=structured_findings_text,
         ai_reasoning_narrative=ai_reasoning_narrative,
+        slice_thickness_mm=resolved_thickness,
+        voxel_spacing_mm=resolved_spacing,
+        slice_thickness_warning=thickness_warning,
     )
 
 
@@ -237,11 +282,11 @@ def generate_mpr_snapshot(
     else:
         cz, cy, cx = c0, c1, c2
         axial_slice = image[cz, :, :]
-        coronal_slice = image[:, cy, :]
-        sagittal_slice = image[:, :, cx]
+        coronal_slice = image[:, cy, :][::-1, :]
+        sagittal_slice = image[:, :, cx][::-1, :]
         axial_m = mask[:, cz, :, :] if mask is not None else None
-        coronal_m = mask[:, :, cy, :] if mask is not None else None
-        sagittal_m = mask[:, :, :, cx] if mask is not None else None
+        coronal_m = mask[:, :, cy, :][:, ::-1, :] if mask is not None else None
+        sagittal_m = mask[:, :, :, cx][:, ::-1, :] if mask is not None else None
 
     def _render_pane(
         ct_2d: np.ndarray,
@@ -335,9 +380,16 @@ def generate_clinical_report_html(
     exam_date: Optional[str] = None,
     ai_reasoning_narrative: Optional[str] = None,
     study_description: str = "Cardiac CT Angiography (CCTA)",
+    slice_thickness_mm: Optional[float] = None,
+    voxel_spacing_mm: Optional[Sequence[float]] = None,
 ) -> str:
     """Generate a self-contained, publication-grade clinical imaging HTML report."""
-    risk = evaluate_clinical_risk(metrics, ai_reasoning_narrative=ai_reasoning_narrative)
+    risk = evaluate_clinical_risk(
+        metrics,
+        ai_reasoning_narrative=ai_reasoning_narrative,
+        slice_thickness_mm=slice_thickness_mm,
+        voxel_spacing_mm=voxel_spacing_mm,
+    )
     mpr_data_uri = image_to_base64_data_uri(mpr_image) if mpr_image is not None else None
 
     eat_total_vol = metrics.get(f"{ReportedRegion.EAT_TOTAL} Volume (cm3)", 0.0)
@@ -416,16 +468,40 @@ def generate_clinical_report_html(
     vlm_section_html = ""
     if risk.ai_reasoning_narrative:
         vlm_section_html = f"""
-  <!-- NVIDIA NV-Reason-CT 3D Vision-Language AI Narrative -->
-  <div class="mt-6 bg-slate-900 border border-sky-600/70 rounded-xl p-4 shadow-xl">
-    <div class="flex justify-between items-center mb-2">
-      <h3 class="text-xs font-bold text-sky-400 font-mono uppercase tracking-wider flex items-center">
-        <span class="w-2.5 h-2.5 rounded-full bg-emerald-400 mr-2 animate-pulse"></span>
-        NVIDIA NV-Reason-CT Generative Radiology Findings &amp; Impression
+  <!-- NVIDIA NV-Reason-CT 3D Vision-Language Experimental Draft -->
+  <div class="mt-6 bg-slate-900 border border-amber-500/70 rounded-xl p-4 shadow-xl">
+    <div class="flex flex-wrap justify-between items-center gap-2 mb-2">
+      <h3 class="text-xs font-bold text-amber-300 font-mono uppercase tracking-wider flex items-center">
+        <span class="w-2.5 h-2.5 rounded-full bg-amber-400 mr-2"></span>
+        NVIDIA NV-Reason-CT Experimental VLM Draft (Research Use Only — Unverified)
       </h3>
       <span class="text-[10px] text-slate-400 font-mono">3D Vision Transformer + Qwen3.5-4B</span>
     </div>
+    <p class="text-[11px] text-amber-200/90 bg-amber-950/50 border border-amber-700/60 rounded-lg px-3 py-2 mb-3">
+      <strong>Experimental Guardrail:</strong> Generative 3D VLM narratives can hallucinate extracardiac findings on limited-FOV cardiac CTs. Do not use for diagnosis; rely on deterministic EAT/PVAT quantitative measurements above and physician review.
+    </p>
     <pre class="bg-slate-950 p-3 rounded-lg border border-slate-800 text-xs font-mono text-slate-200 whitespace-pre-wrap leading-relaxed select-all">{risk.ai_reasoning_narrative}</pre>
+  </div>
+        """
+
+    slice_meta_html = ""
+    if risk.slice_thickness_mm is not None:
+        spacing_detail = (
+            f" ({risk.voxel_spacing_mm[0]:.3f} × {risk.voxel_spacing_mm[1]:.3f} × {risk.voxel_spacing_mm[2]:.3f} mm)"
+            if risk.voxel_spacing_mm is not None
+            else ""
+        )
+        slice_meta_html = f'<div><span class="text-slate-400">Slice Thickness:</span> <span class="text-slate-200">{risk.slice_thickness_mm:.3g} mm{spacing_detail}</span></div>'
+
+    thickness_warning_html = ""
+    if risk.slice_thickness_warning:
+        thickness_warning_html = f"""
+  <!-- Slice-Thickness Partial-Volume Calibration Warning -->
+  <div class="rounded-xl p-4 mb-6 shadow-lg border border-amber-500/80 bg-amber-950/40">
+    <div class="flex items-center space-x-2 text-xs font-mono font-bold text-amber-300 uppercase tracking-wider mb-1">
+      <span>&#9888; Reconstruction Thickness &amp; HU Calibration Caveat</span>
+    </div>
+    <p class="text-xs text-amber-100 leading-relaxed">{risk.slice_thickness_warning}</p>
   </div>
         """
 
@@ -476,6 +552,7 @@ def generate_clinical_report_html(
         <div><span class="text-slate-400">Exam Date:</span> <span class="text-slate-200">{exam_date_str}</span></div>
         <div><span class="text-slate-400">Modality:</span> <span class="text-slate-200">Cardiac CT / CCTA</span></div>
         <div><span class="text-slate-400">Protocol:</span> <span class="text-slate-200">{study_description}</span></div>
+        {slice_meta_html}
       </div>
     </div>
   </div>
@@ -497,6 +574,8 @@ def generate_clinical_report_html(
       {risk.narrative_summary}
     </p>
   </div>
+
+  {thickness_warning_html}
 
   <!-- Metric Panels: 2 Columns -->
   <div class="grid grid-cols-1 md:grid-cols-2 gap-5 mb-6">
@@ -616,11 +695,18 @@ def generate_clinical_report_pdf(
     mpr_image: Optional[Image.Image] = None,
     exam_date: Optional[str] = None,
     ai_reasoning_narrative: Optional[str] = None,
+    slice_thickness_mm: Optional[float] = None,
+    voxel_spacing_mm: Optional[Sequence[float]] = None,
 ) -> bytes:
     """Generate a vector-rendered Letter-sized PDF clinical report using PyMuPDF."""
     import pymupdf as fitz  # pyright: ignore[reportMissingImports]
 
-    risk = evaluate_clinical_risk(metrics, ai_reasoning_narrative=ai_reasoning_narrative)
+    risk = evaluate_clinical_risk(
+        metrics,
+        ai_reasoning_narrative=ai_reasoning_narrative,
+        slice_thickness_mm=slice_thickness_mm,
+        voxel_spacing_mm=voxel_spacing_mm,
+    )
     doc = fitz.open()
     page = doc.new_page(width=612, height=792)  # Letter size (8.5 x 11 inches in points)
 
@@ -631,18 +717,36 @@ def generate_clinical_report_pdf(
     page.insert_text(fitz.Point(50, 88), "Automated 3D WholeBody SegResNet & CRISP-CT Coronary Inflammation Analysis", fontsize=7.5, color=(0.7, 0.8, 0.9), fontname="helv")
 
     # Patient Details Box
-    page.draw_rect(fitz.Rect(380, 42, 566, 86), color=(0.1, 0.2, 0.4), fill=(0.08, 0.16, 0.35))
-    page.insert_text(fitz.Point(390, 56), f"Patient ID:  {participant_id}", fontsize=8, color=(1, 1, 1), fontname="helv")
-    page.insert_text(fitz.Point(390, 68), f"Exam Date:   {exam_date or '2026-10-29'}", fontsize=8, color=(0.8, 0.85, 0.9), fontname="helv")
-    page.insert_text(fitz.Point(390, 80), "Modality:    Cardiac CT (CCTA)", fontsize=8, color=(0.8, 0.85, 0.9), fontname="helv")
+    page.draw_rect(fitz.Rect(380, 40, 566, 88), color=(0.1, 0.2, 0.4), fill=(0.08, 0.16, 0.35))
+    page.insert_text(fitz.Point(390, 53), f"Patient ID:  {participant_id}", fontsize=7.5, color=(1, 1, 1), fontname="helv")
+    page.insert_text(fitz.Point(390, 64), f"Exam Date:   {exam_date or '2026-10-29'}", fontsize=7.5, color=(0.8, 0.85, 0.9), fontname="helv")
+    slice_label = f"{risk.slice_thickness_mm:.3g} mm" if risk.slice_thickness_mm is not None else "Not specified"
+    page.insert_text(fitz.Point(390, 75), f"Slice Thick: {slice_label}", fontsize=7.5, color=(0.8, 0.85, 0.9), fontname="helv")
+    page.insert_text(fitz.Point(390, 85), "Status:      Research Use Only (RUO)", fontsize=7.0, color=(0.98, 0.8, 0.3), fontname="helv")
 
     # 2. Risk Triage Banner
     tier_color = (0.9, 0.2, 0.2) if "ELEVATED" in risk.overall_tier else ((0.95, 0.6, 0.1) if "MODERATE" in risk.overall_tier else (0.1, 0.7, 0.4))
-    page.draw_rect(fitz.Rect(36, 102, 576, 142), color=tier_color, fill=(0.96, 0.98, 1.0))
-    page.draw_rect(fitz.Rect(46, 110, 150, 134), color=tier_color, fill=tier_color)
-    page.insert_text(fitz.Point(52, 126), risk.overall_tier, fontsize=10, color=(1, 1, 1), fontname="helv")
-    page.insert_text(fitz.Point(162, 122), f"CRISP-CT Vascular Inflammation & Fat Burden: {risk.eat_burden_category} (~{risk.eat_percentile}th %ile)", fontsize=9, color=(0.1, 0.15, 0.25), fontname="helv")
-    page.insert_text(fitz.Point(162, 134), "Threshold: PVAT > -70.1 HU indicates active inflammation.", fontsize=7.5, color=(0.3, 0.35, 0.45), fontname="helv")
+    page.draw_rect(fitz.Rect(36, 100, 576, 145), color=tier_color, fill=(0.96, 0.98, 1.0))
+    page.draw_rect(fitz.Rect(46, 108, 150, 134), color=tier_color, fill=tier_color)
+    page.insert_text(fitz.Point(52, 125), risk.overall_tier, fontsize=10, color=(1, 1, 1), fontname="helv")
+    page.insert_text(fitz.Point(162, 118), f"CRISP-CT Vascular Inflammation & Fat Burden: {risk.eat_burden_category} (~{risk.eat_percentile}th %ile)", fontsize=8.5, color=(0.1, 0.15, 0.25), fontname="helv")
+    if risk.slice_thickness_warning:
+        page.insert_text(
+            fitz.Point(162, 130),
+            f"CALIBRATION CAVEAT ({risk.slice_thickness_mm:.2f} mm > 1.5 mm): thick slices shift PVAT HU upward (+1.9 to +3.4 HU).",
+            fontsize=7.0,
+            color=(0.72, 0.38, 0.0),
+            fontname="helv",
+        )
+        page.insert_text(
+            fitz.Point(162, 140),
+            "Thin-slice CRISP-CT cutoff (-70.1 HU) may reclassify borderline vessels; interpret with protocol-matched controls.",
+            fontsize=6.8,
+            color=(0.45, 0.32, 0.12),
+            fontname="helv",
+        )
+    else:
+        page.insert_text(fitz.Point(162, 132), "Threshold: PVAT > -70.1 HU indicates active inflammation (CRISP-CT thin-slice criterion).", fontsize=7.5, color=(0.3, 0.35, 0.45), fontname="helv")
 
     # 3. Two-Column Metric Cards
     # Left Card: EAT Total & Chambers
@@ -734,14 +838,16 @@ def generate_clinical_report_pdf(
         page.insert_text(fitz.Point(402, 492), "Structured Report TID 1500 (.88.34)", fontsize=7, color=(0.2, 0.5, 0.8), fontname="helv")
 
     # 5. Structured Radiologist Impression Text Box
-    page.draw_rect(fitz.Rect(36, 530, 576, 730), color=(0.8, 0.85, 0.9), fill=(0.97, 0.98, 0.99))
-    page.insert_text(fitz.Point(46, 546), "STRUCTURED CLINICAL IMPRESSION (READY FOR EHR / POWERSCRIBE):", fontsize=8.5, color=(0.1, 0.15, 0.25), fontname="helv")
+    page.draw_rect(fitz.Rect(36, 530, 576, 736), color=(0.8, 0.85, 0.9), fill=(0.97, 0.98, 0.99))
+    page.insert_text(fitz.Point(46, 545), "STRUCTURED QUANTITATIVE IMPRESSION (RESEARCH USE ONLY — PHYSICIAN VERIFICATION REQUIRED):", fontsize=8.0, color=(0.1, 0.15, 0.25), fontname="helv")
 
-    imp_lines = risk.structured_findings_text.split("\n")
-    y_imp = 562
-    for line in imp_lines:
-        page.insert_text(fitz.Point(50, y_imp), line, fontsize=7.5, color=(0.2, 0.25, 0.3), fontname="courier")
-        y_imp += 12
+    page.insert_textbox(
+        fitz.Rect(46, 552, 566, 732),
+        risk.structured_findings_text,
+        fontsize=7.2,
+        color=(0.2, 0.25, 0.3),
+        fontname="courier",
+    )
 
     # 6. Regulatory Footer
     page.insert_text(fitz.Point(120, 755), "monai-cardiac-fat-fl | DICOM-SEG (1.2.840.10008.5.1.4.1.1.66.4) | DICOM-SR TID 1500 | Encapsulated PDF", fontsize=6.5, color=(0.5, 0.55, 0.6), fontname="helv")
@@ -751,18 +857,27 @@ def generate_clinical_report_pdf(
     if risk.ai_reasoning_narrative:
         page2 = doc.new_page(width=612, height=792)
         page2.draw_rect(fitz.Rect(36, 36, 576, 80), color=(0.04, 0.12, 0.28), fill=(0.04, 0.12, 0.28))
-        page2.insert_text(fitz.Point(50, 54), "NVIDIA NV-REASON-CT 3D VISION-LANGUAGE REPORT", fontsize=8, color=(0.2, 0.7, 0.95), fontname="helv")
-        page2.insert_text(fitz.Point(50, 68), "Generative Radiology Findings, Impression & Multi-Step Reasoning", fontsize=11, color=(1, 1, 1), fontname="helv")
+        page2.insert_text(fitz.Point(50, 54), "NVIDIA NV-REASON-CT EXPERIMENTAL 3D VLM DRAFT (RUO)", fontsize=8, color=(0.98, 0.8, 0.3), fontname="helv")
+        page2.insert_text(fitz.Point(50, 68), "Unverified Generative Narrative Draft — Not for Clinical Diagnosis", fontsize=10.5, color=(1, 1, 1), fontname="helv")
 
         page2.draw_rect(fitz.Rect(380, 42, 566, 74), color=(0.1, 0.2, 0.4), fill=(0.08, 0.16, 0.35))
         page2.insert_text(fitz.Point(390, 54), f"Patient ID:  {participant_id}", fontsize=7.5, color=(1, 1, 1), fontname="helv")
         page2.insert_text(fitz.Point(390, 66), f"Exam Date:   {exam_date or '2026-10-29'}", fontsize=7.5, color=(0.8, 0.85, 0.9), fontname="helv")
 
-        page2.draw_rect(fitz.Rect(36, 92, 576, 736), color=(0.8, 0.85, 0.9), fill=(0.97, 0.98, 0.99))
-        page2.insert_text(fitz.Point(46, 110), "AI GENERATIVE NARRATIVE FINDINGS & CLINICAL IMPRESSION:", fontsize=8.5, color=(0.04, 0.12, 0.28), fontname="helv")
+        page2.draw_rect(fitz.Rect(36, 86, 576, 114), color=(0.85, 0.55, 0.1), fill=(1.0, 0.97, 0.9))
+        page2.insert_textbox(
+            fitz.Rect(44, 90, 568, 112),
+            "GUARDRAIL NOTICE: Generative 3D VLM text may hallucinate extracardiac findings on limited-FOV cardiac CT scans. Rely on deterministic EAT/PVAT biomarkers on Page 1 and independent radiologist review.",
+            fontsize=7.0,
+            color=(0.55, 0.28, 0.0),
+            fontname="helv",
+        )
+
+        page2.draw_rect(fitz.Rect(36, 120, 576, 736), color=(0.8, 0.85, 0.9), fill=(0.97, 0.98, 0.99))
+        page2.insert_text(fitz.Point(46, 136), "EXPERIMENTAL GENERATIVE VLM DRAFT (UNVERIFIED):", fontsize=8.5, color=(0.04, 0.12, 0.28), fontname="helv")
 
         page2.insert_textbox(
-            fitz.Rect(46, 118, 566, 726),
+            fitz.Rect(46, 144, 566, 728),
             risk.ai_reasoning_narrative,
             fontsize=7.5,
             color=(0.15, 0.2, 0.25),
@@ -861,6 +976,8 @@ def export_clinical_imaging_report(
     ohif_viewer_url: Optional[str] = None,
     exam_date: Optional[str] = None,
     ai_reasoning_narrative: Optional[str] = None,
+    slice_thickness_mm: Optional[float] = None,
+    voxel_spacing_mm: Optional[Sequence[float]] = None,
 ) -> Dict[str, Path]:
     """Export the complete clinical imaging report bundle (HTML, PDF, DICOM Encapsulated PDF, and MPR PNG).
 
@@ -869,6 +986,15 @@ def export_clinical_imaging_report(
     """
     out_path = Path(output_dir).resolve()
     out_path.mkdir(parents=True, exist_ok=True)
+
+    resolved_thickness = slice_thickness_mm
+    if resolved_thickness is None and source_ct_dcm is not None:
+        raw_st = getattr(source_ct_dcm, "SliceThickness", None) or getattr(source_ct_dcm, "SpacingBetweenSlices", None)
+        if raw_st is not None:
+            try:
+                resolved_thickness = float(raw_st)
+            except (TypeError, ValueError):
+                resolved_thickness = None
 
     # 1. Generate MPR 3-View Snapshot Montage
     mpr_img: Optional[Image.Image] = None
@@ -889,6 +1015,8 @@ def export_clinical_imaging_report(
         ohif_viewer_url=ohif_viewer_url,
         exam_date=exam_date,
         ai_reasoning_narrative=ai_reasoning_narrative,
+        slice_thickness_mm=resolved_thickness,
+        voxel_spacing_mm=voxel_spacing_mm,
     )
     report_html_path = out_path / "cardiac_fat_report.html"
     report_html_path.write_text(html_content, encoding="utf-8")
@@ -902,6 +1030,8 @@ def export_clinical_imaging_report(
         mpr_image=mpr_img,
         exam_date=exam_date,
         ai_reasoning_narrative=ai_reasoning_narrative,
+        slice_thickness_mm=resolved_thickness,
+        voxel_spacing_mm=voxel_spacing_mm,
     )
     report_pdf_path.write_bytes(pdf_bytes)
     logger.info("Exported clinical vector PDF report: %s", report_pdf_path)

@@ -231,14 +231,14 @@ def test_clinical_report_with_nv_reason_ai_narrative(tmp_path: Path) -> None:
     )
 
     html_content = artifacts["report_html"].read_text(encoding="utf-8")
-    assert "NVIDIA NV-Reason-CT Generative Radiology Findings" in html_content
+    assert "NVIDIA NV-Reason-CT Experimental VLM Draft" in html_content
     assert "Active LCX coronary vascular inflammation" in html_content
 
     import pymupdf as fitz  # pyright: ignore[reportMissingImports]
     doc = fitz.open(str(artifacts["report_pdf"]))
-    assert len(doc) == 2  # Page 1 standard report, Page 2 NV-Reason-CT AI report
+    assert len(doc) == 2  # Page 1 standard report, Page 2 NV-Reason-CT experimental draft
     p2_text = doc[1].get_text()
-    assert "NVIDIA NV-REASON-CT 3D VISION-LANGUAGE REPORT" in p2_text
+    assert "NVIDIA NV-REASON-CT EXPERIMENTAL 3D VLM DRAFT (RUO)" in p2_text
     assert "Active LCX coronary vascular inflammation" in p2_text
     doc.close()
 
@@ -295,5 +295,87 @@ def test_cohort_batch_report_cli(synthetic_cohort_dir: Path) -> None:
     assert result.exit_code == 0
     assert "Batch Cohort Clinical Imaging Report Generation" in result.output
     assert "Cohort reports complete" in result.output
+
+
+def test_generate_mpr_snapshot_superior_at_top_both_zyx_and_xyz() -> None:
+    """Assert superior z = D-1 renders at the top ('S') for both (Z, Y, X) and (X, Y, Z) volumes."""
+    pw, ph, gap = 120, 120, 8
+
+    # 1. (Z, Y, X) DICOM layout: shape (24, 64, 64), superior half (z >= 12) bright (+300 HU)
+    vol_zyx = np.full((24, 64, 64), -200.0, dtype=np.float32)
+    vol_zyx[12:, :, :] = 300.0
+    mask_zyx = np.zeros((8, 24, 64, 64), dtype=np.uint8)
+    mask_zyx[0, 12:, 20:44, 20:44] = 1
+
+    # 2. (X, Y, Z) NRRD layout: shape (64, 64, 24), superior half (z >= 12) bright (+300 HU)
+    vol_xyz = np.full((64, 64, 24), -200.0, dtype=np.float32)
+    vol_xyz[:, :, 12:] = 300.0
+    mask_xyz = np.zeros((8, 64, 64, 24), dtype=np.uint8)
+    mask_xyz[0, 20:44, 20:44, 12:] = 1
+
+    for label, vol, mask in [("ZYX", vol_zyx, mask_zyx), ("XYZ", vol_xyz, mask_xyz)]:
+        montage = np.array(generate_mpr_snapshot(image=vol, mask=mask, target_view_size=(pw, ph)))
+        # Coronal pane: x in [pw+gap, 2*pw+gap); Sagittal pane: x in [2*(pw+gap), 3*pw+2*gap)
+        for pane_name, x0 in [("coronal", pw + gap), ("sagittal", 2 * (pw + gap))]:
+            pane = montage[:, x0 : x0 + pw, :3].astype(np.float32)
+            # Sample clean bands avoiding top badge (y < 28) and bottom orientation label (y > ph - 20)
+            top_band = pane[30:55, 25:95].mean()
+            btm_band = pane[68:95, 25:95].mean()
+            assert top_band > btm_band + 80.0, (
+                f"{label} {pane_name} pane appears upside-down: top_band={top_band:.1f}, btm_band={btm_band:.1f}"
+            )
+
+
+def test_slice_thickness_warning_and_vlm_guardrail(tmp_path: Path) -> None:
+    """Verify slice-thickness metadata and calibration warnings (>1.5 mm) plus RUO VLM guardrails."""
+    import pymupdf as fitz  # pyright: ignore[reportMissingImports]
+
+    metrics = {
+        f"{ReportedRegion.EAT_TOTAL} Volume (cm3)": 171.4,
+        f"{ReportedRegion.EAT_TOTAL} Mean Attenuation (HU)": -74.8,
+        f"{ReportedRegion.PVAT_LAD} Volume (cm3)": 12.0,
+        f"{ReportedRegion.PVAT_LAD} Mean Attenuation (HU)": -76.6,
+        f"{ReportedRegion.PVAT_LCX} Volume (cm3)": 9.1,
+        f"{ReportedRegion.PVAT_LCX} Mean Attenuation (HU)": -69.9,
+        f"{ReportedRegion.PVAT_RCA} Volume (cm3)": 8.3,
+        f"{ReportedRegion.PVAT_RCA} Mean Attenuation (HU)": -66.9,
+    }
+
+    # Thin slice (0.625 mm): metadata present, no thick-slice warning
+    risk_thin = evaluate_clinical_risk(metrics, voxel_spacing_mm=(0.488, 0.488, 0.625))
+    assert risk_thin.slice_thickness_mm == pytest.approx(0.625)
+    assert risk_thin.slice_thickness_warning is None
+    assert "0.625 mm" in risk_thin.structured_findings_text
+    assert "CALIBRATION CAVEAT" not in risk_thin.structured_findings_text
+
+    # Thick slice (2.5 mm): warning triggered across HTML, PDF, and structured text
+    risk_thick = evaluate_clinical_risk(metrics, voxel_spacing_mm=(0.488, 0.488, 2.5))
+    assert risk_thick.slice_thickness_mm == pytest.approx(2.5)
+    assert risk_thick.slice_thickness_warning is not None
+    assert "partial-volume" in risk_thick.slice_thickness_warning.lower()
+    assert "CALIBRATION CAVEAT" in risk_thick.structured_findings_text
+
+    out_dir = tmp_path / "thick_slice_bundle"
+    artifacts = export_clinical_imaging_report(
+        output_dir=out_dir,
+        metrics=metrics,
+        participant_id="DEEPFAT_SER307",
+        voxel_spacing_mm=(0.488, 0.488, 2.5),
+        ai_reasoning_narrative="Draft findings text.",
+    )
+
+    html = artifacts["report_html"].read_text(encoding="utf-8")
+    assert "2.5 mm" in html
+    assert "Reconstruction Thickness" in html
+    assert "Experimental Guardrail" in html
+
+    doc = fitz.open(str(artifacts["report_pdf"]))
+    p1_text = doc[0].get_text()
+    p2_text = doc[1].get_text()
+    doc.close()
+    assert "2.5 mm" in p1_text
+    assert "CALIBRATION CAVEAT" in p1_text
+    assert "GUARDRAIL NOTICE" in p2_text
+
 
 

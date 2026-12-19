@@ -150,15 +150,15 @@ def find_pending_studies(
         if item.is_dir():
             if name.lower() in ignored or item.resolve() in [Path(p).resolve() for p in ignored if Path(p).is_absolute()]:
                 continue
-            # Check if directory contains recognized medical formats
-            has_images = any(
-                item.glob("*.dcm")
-            ) or any(
-                item.glob("*.nrrd")
-            ) or any(
-                item.glob("*.nii*")
-            ) or any(
-                item.glob("*/*.dcm")
+            # Check if directory contains recognized medical formats (.dcm, extensionless DICM, NRRD, NIfTI)
+            from cardiac_fat_fl.discovery import _find_dicom_series_dir
+
+            has_images = (
+                any(item.glob("*.dcm"))
+                or any(item.glob("*.nrrd"))
+                or any(item.glob("*.nii*"))
+                or any(item.glob("*/*.dcm"))
+                or (_find_dicom_series_dir(item) is not None)
             )
             if has_images:
                 candidates.append(item)

@@ -1,11 +1,14 @@
-"""FDA Class II 510(k) / SaMD Design History File (DHF) Evidence Bundle & PDF Dossier Generator.
+"""Path-Toward-SaMD Design History File (DHF) Traceability Template & PDF Generator (RUO).
 
-Compiles live technical, statistical, privacy, and cryptographic verification evidence
-into a submission-ready regulatory dossier obeying:
+Compiles technical, statistical, privacy, and cryptographic verification evidence into
+a Research Use Only (RUO) regulatory traceability template aligned with:
   - FDA 21 CFR § 892.2050 (Medical Image Management and Processing System, Product Codes LLZ / QIH)
   - IEC 62304:2006+AMD1:2015 Software Safety Class B (Traceability Matrix REQ-001 to REQ-013)
   - ISO 14971:2019 Medical Device Risk Management (FMEA Hazard Controls HAZ-001 to HAZ-006)
   - FDA Marketing Submission Recommendations for a Predetermined Change Control Plan (PCCP) for AI/ML
+
+NOTE: This module generates prototype engineering traceability artifacts for Research Use Only (RUO).
+It does not represent FDA 510(k) clearance or replace an institutional Quality Management System (QMS).
 """
 
 from __future__ import annotations
@@ -166,7 +169,8 @@ def build_fda_510k_dhf_dossier(cohort_summary: Optional[Dict[str, Any]] = None) 
     cohort_info = cohort_summary or {}
 
     return {
-        "dossier_title": "FDA Class II 510(k) Software as a Medical Device (SaMD) Design History File (DHF) Summary",
+        "dossier_title": "Path Toward SaMD — Design History File (DHF) Traceability Template (Research Use Only)",
+        "regulatory_status": "Research Use Only (RUO) — Not FDA-cleared; formal QMS and clinical validation required prior to clinical use.",
         "device_name": "monai-cardiac-fat-fl (Automated 3D Cardiac CT EAT & PVAT Quantification System)",
         "software_version": __version__,
         "generated_at": now_str,
@@ -235,9 +239,9 @@ def generate_fda_510k_dhf_pdf(
 
     # Top Header Banner
     p1.draw_rect(fitz.Rect(0, 0, 612, 72), color=navy, fill=navy)
-    p1.insert_text((28, 26), "FDA CLASS II 510(k) SaMD DESIGN HISTORY FILE (DHF) EVIDENCE DOSSIER", fontsize=11.5, fontname="helv", color=white)
-    p1.insert_text((28, 44), f"Device: {dossier['device_name']}", fontsize=8.5, fontname="helv", color=(0.55, 0.82, 0.98))
-    p1.insert_text((28, 58), f"Version: v{dossier['software_version']}  |  21 CFR § 892.2050 (LLZ / QIH)  |  IEC 62304 Class B  |  ISO 14971 FMEA  |  Generated: {dossier['generated_at']}", fontsize=7.3, fontname="helv", color=(0.75, 0.80, 0.88))
+    p1.insert_text((28, 26), "PATH TOWARD SaMD — DHF TRACEABILITY TEMPLATE (RESEARCH USE ONLY)", fontsize=11.0, fontname="helv", color=white)
+    p1.insert_text((28, 44), f"System: {dossier['device_name']}  [RUO — Not FDA-Cleared]", fontsize=8.3, fontname="helv", color=(0.98, 0.80, 0.35))
+    p1.insert_text((28, 58), f"Version: v{dossier['software_version']}  |  Target 21 CFR § 892.2050  |  IEC 62304 / ISO 14971 Template  |  Generated: {dossier['generated_at']}", fontsize=7.2, fontname="helv", color=(0.75, 0.80, 0.88))
 
     y = 86
 

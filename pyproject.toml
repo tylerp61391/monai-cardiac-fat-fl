@@ -39,8 +39,8 @@ classifiers = [
 ]
 
 dependencies = [
-    "torch>=2.0.0",
-    "monai[itk,nibabel]>=1.6.1",
+    "torch>=2.8.0,<2.15.0",
+    "monai[itk,nibabel]>=1.6.1,<1.7.0",
     "nvflare>=2.5.0",
     "pynrrd>=1.0.0",
     "simpleitk>=2.2.0",
@@ -63,6 +63,21 @@ dependencies = [
 [project.optional-dependencies]
 gpu = [
     "onnxruntime-gpu>=1.16.0",
+]
+nvsegment = [
+    "huggingface_hub>=0.25.0",
+]
+vlm = [
+    "transformers>=4.49.0",
+    "huggingface_hub>=0.25.0",
+    "accelerate>=0.34.0",
+    "dynamic-network-architectures>=0.4.3",
+]
+totalseg = [
+    "TotalSegmentator>=2.0.0",
+]
+totalseg-v1 = [
+    "nnunet>=1.7.0",
 ]
 deploy = [
     "monai-deploy-app-sdk>=0.6.0",

@@ -24,7 +24,7 @@ import torch
 from monai.data import MetaTensor
 from monai.data.image_reader import ITKReader
 
-from cardiac_fat_fl.discovery import _find_dicom_series_dir, discover_participants  # noqa: F401
+from cardiac_fat_fl.discovery import _find_dicom_series_dir, discover_participants, is_dicom_file, list_dicom_files  # noqa: F401
 from cardiac_fat_fl.measurement_schema import SegmentationCompartment
 
 
@@ -75,8 +75,8 @@ def read_medical_image_as_metatensor(path_or_dir: Union[str, Path]) -> MetaTenso
         reader = sitk.ImageSeriesReader()
         series_ids = reader.GetGDCMSeriesIDs(str(dcm_dir))
         if not series_ids:
-            # Fallback: get all .dcm files directly
-            dcm_files = [str(f) for f in sorted(dcm_dir.glob("*.dcm"))]
+            # Fallback: collect all .dcm and extensionless DICM files directly
+            dcm_files = [str(f) for f in list_dicom_files(dcm_dir)]
             if not dcm_files:
                 raise ValueError(f"No DICOM slices found in {dcm_dir}")
             reader.SetFileNames(dcm_files)

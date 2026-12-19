@@ -5,9 +5,8 @@
 [![CUDA 13.0+](https://img.shields.io/badge/CUDA-13.0%2B-76B900.svg?logo=nvidia&logoColor=white)](https://developer.nvidia.com/cuda-toolkit)
 [![MONAI](https://img.shields.io/badge/MONAI-1.6.1-green.svg)](https://project-monai.github.io/)
 [![NVIDIA FLARE](https://img.shields.io/badge/NVIDIA%20FLARE-2.5%2B-76b900.svg)](https://developer.nvidia.com/flare)
-[![FDA Class II SaMD](https://img.shields.io/badge/FDA%20510(k)-SaMD%20DHF%20Ready-0A66C2.svg)](docs/regulatory/FDA_SAMD_REGULATORY_DOSSIER.md)
-[![IEC 62304](https://img.shields.io/badge/IEC%2062304-Class%20B%20Traceable-059669.svg)](docs/regulatory/FDA_SAMD_REGULATORY_DOSSIER.md)
-[![ISO 14971](https://img.shields.io/badge/ISO%2014971-Risk%20Managed%20FMEA-7C3AED.svg)](docs/regulatory/FDA_SAMD_REGULATORY_DOSSIER.md)
+[![Research Use Only](https://img.shields.io/badge/Intended%20Use-Research%20Use%20Only%20(RUO)-D97706.svg)](#disclaimer)
+[![Path Toward SaMD](https://img.shields.io/badge/Path%20Toward%20SaMD-IEC%2062304%20%2F%20ISO%2014971%20Templates-0A66C2.svg)](docs/regulatory/FDA_SAMD_REGULATORY_DOSSIER.md)
 [![Stanford COCA Validation](https://img.shields.io/badge/Validation-1%2C000%20COCA%20Cases-10B981.svg)](docs/PARITY_BENCHMARK_ROADMAP.md)
 [![CI Test Suite](https://github.com/tylerp61391/monai-cardiac-fat-fl/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tylerp61391/monai-cardiac-fat-fl/actions/workflows/ci.yml)
 [![Docker MAP](https://img.shields.io/badge/MONAI%20Deploy-MAP%20Package-76B900.svg?logo=nvidia&logoColor=white)](https://github.com/tylerp61391/monai-cardiac-fat-fl/pkgs/container/monai-cardiac-fat-map)
@@ -20,22 +19,24 @@
 [![Docker](https://img.shields.io/badge/Docker-ghcr.io-2496ED.svg?logo=docker&logoColor=white)](https://github.com/tylerp61391/monai-cardiac-fat-fl/pkgs/container/monai-cardiac-fat-fl)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
-**PyTorch / MONAI Bundle** and [**NVIDIA FLARE (NVFLARE)**](https://developer.nvidia.com/flare) federated learning framework for 3D cardiac CT epicardial and pericoronary adipose tissue (EAT / PVAT) quantification, regulatory-grade SaMD evidence generation, and multi-site analytics.
+**PyTorch / MONAI Bundle** and [**NVIDIA FLARE (NVFLARE)**](https://developer.nvidia.com/flare) federated learning framework for 3D cardiac CT epicardial and pericoronary adipose tissue (EAT / PVAT) quantification, **Research Use Only (RUO)** traceability templates, and multi-site analytics.
 
-This repository modernizes and substantially expands upon the foundational MGH [`CardiacFatQuant`](https://github.com/circ-ml/CardiacFatQuant) research pipeline into a production-grade, GPU-accelerated medical imaging AI platform:
+> **Intended Use Notice:** This software is strictly for **Research Use Only (RUO)** and is **not FDA-cleared or CE-marked** for clinical diagnosis. Any clinical or regulatory submission requires formal institutional Quality Management System (QMS) design controls and prospective validation beyond the prototype templates in this repository.
 
-- **Cohort-Scale Clinical Validation ($N=1,000$ Patients)**: Extensively validated across the full 1,000-patient Stanford AIMI COCA cohort, spanning both ECG-gated calcium scoring CT and non-gated routine chest CT across all 5 Agatston CAC risk tiers ($0$ to $>400$, and massive plaque up to $635,000+$).
+This repository modernizes and substantially expands upon the foundational MGH [`CardiacFatQuant`](https://github.com/circ-ml/CardiacFatQuant) research pipeline into a GPU-accelerated translational medical imaging platform:
+
+- **Cohort-Scale Research Validation ($N=1,000$ Patients)**: Extensively validated across the full 1,000-patient Stanford AIMI COCA cohort, spanning both ECG-gated calcium scoring CT and non-gated routine chest CT across all 5 Agatston CAC risk tiers ($0$ to $>400$, and massive plaque up to $635,000+$).
 - **Exact Mathematical & Parity Guarantee**: Demonstrates **100.0% exact bitwise mathematical and clinical equivalence on identical anatomical inputs** ($\Delta = 0.00\text{ cm}^3, \Delta = 0.00\text{ HU}$, intraclass correlation $\text{ICC} = 1.0000$, and CRISP-CT vascular inflammation risk agreement $\kappa = 1.0000$ across all 8 compartments) verified through a 4-checkpoint architectural parity engine.
-- **FDA Class II 510(k) SaMD Regulatory Traceability**: Built from the ground up to follow FDA Software as a Medical Device (SaMD) guidance:
-  - **IEC 62304 Class B Software Lifecycle**: Bi-directional requirement-to-test traceability matrix (`REQ-001` through `REQ-013` $\rightarrow$ architecture $\rightarrow$ verification tests $\rightarrow$ clinical endpoints).
-  - **ISO 14971 Risk Management**: Exhaustive Failure Mode and Effects Analysis (FMEA) with safety mitigations (e.g. NaN guardrails, zero-spacing DICOM header rescues, HU window clipping).
-  - **Predetermined Change Control Plan (PCCP)**: Bounded acceptance criteria ($|\Delta \text{DSC}| \le 0.03$, $|\Delta \text{HU}| \le 1.5\,\text{HU}$) governing federated learning model distillation and consensus updates.
-  - **Automated DHF Evidence Dossier**: 1-click CLI and dashboard export of a formal vector PDF and JSON Design History File dossier (`cardiac-fat-fl regulatory-export`).
-  - **FDA Section 524B Cybersecurity**: Continuous CycloneDX Software Bill of Materials (SBOM), automated SAST (`bandit`), dependency audits (`pip-audit`), and container CVE scans (`trivy`).
-- **HIPAA Safe Harbor & DICOM PS 3.15 Annex E Compliance**: Strict dual-mode boundary (`--mode clinical` for hospital intranet vs. `--mode research` for multi-site consortiums), automated pre-flight 18-attribute PHI auditing, and native RSNA Anonymizer V19 XML/JSON profile export.
+- **Path Toward SaMD Regulatory Traceability Scaffolding (RUO)**: Provides structured engineering artifacts designed to support future Quality Management System (QMS) documentation (not a substitute for formal 510(k) clearance):
+  - **IEC 62304 Traceability Template**: Bi-directional requirement-to-test mapping (`REQ-001` through `REQ-013` $\rightarrow$ architecture $\rightarrow$ automated pytest verification).
+  - **ISO 14971 Risk-Control Register**: Failure Mode and Effects Analysis (FMEA) template documenting technical mitigations (NaN guardrails, zero-spacing DICOM header rescues, HU window clipping, slice-thickness calibration caveats).
+  - **Predetermined Change Control Plan (PCCP) Bounds**: Proposed acceptance criteria ($|\Delta \text{DSC}| \le 0.03$, $|\Delta \text{HU}| \le 1.5\,\text{HU}$) for federated learning model distillation updates.
+  - **Automated Evidence Dossier Template**: 1-click CLI and dashboard export of a structured PDF/JSON traceability summary (`cardiac-fat-fl regulatory-export`).
+  - **Software Supply-Chain Hygiene**: Continuous CycloneDX Software Bill of Materials (SBOM), automated SAST (`bandit`), dependency audits (`pip-audit`), and container CVE scans (`trivy`).
+- **HIPAA Safe Harbor & DICOM PS 3.15 Annex E Tooling**: Dual-mode boundary (`--mode clinical` for local hospital intranet testing vs. `--mode research` for multi-site consortiums), automated pre-flight 18-attribute PHI auditing, and native RSNA Anonymizer V19 XML/JSON profile export.
 - **High-Throughput Modern Architecture**: Delivers a **$15.0\times$ end-to-end acceleration** ($150\,\text{s} \rightarrow 10.14\,\text{s}$ per scan; **$82.1\times$ faster** GPU DeepHeartSeg execution) via modern PyTorch 2.x and ONNX Runtime backends.
 - **Standards-Based Visualization & EHR Interoperability**: Natively exports multi-frame standard DICOM-SEG (`1.2.840.10008.5.1.4.1.1.66.4`), DICOM-SR TID 1500 (`1.2.840.10008.5.1.4.1.1.88.34`), DICOM Encapsulated PDF (`1.2.840.10008.5.1.4.1.1.104.1`), and HL7 FHIR R4/R5 bundles (Epic US Core Observation/DiagnosticReport + open.epic MCP), rendered natively in an embedded **OHIF v3.13 Medical Workstation** with 3D Slicer 4-up MPR and interactive box plots across CAC tiers.
-- **3D Vision-Language AI Radiologist**: Integrated with **NVIDIA NV-Reason-CT** (3D ViT + Qwen3.5-4B), generating unprompted autoregressive radiologist clinical narratives grounded in computed EAT/PVAT biomarkers.
+- **Experimental 3D Vision-Language Narrative Drafts (RUO)**: Optional integration with **NVIDIA NV-Reason-CT** (3D ViT + Qwen3.5-4B) to generate unverified draft narratives alongside deterministic EAT/PVAT biomarkers; strictly gated as Research Use Only because limited-FOV cardiac CTs can induce extracardiac VLM hallucinations.
 
 ![Interactive OHIF v3.13 Medical Workstation: 3D Slicer Four-Up 2x2 Layout](docs/figures/project/ohif_viewer_snapshot.png)
 
@@ -58,13 +59,13 @@ This repository modernizes and substantially expands upon the foundational MGH [
 | Architectural Dimension | Reference Framework (`CardiacFatQuant`) | High-Throughput Modernized Framework (`monai-cardiac-fat-fl`) |
 | :--- | :--- | :--- |
 | **Language & Runtime** | Python 2.7 / TensorFlow 1.14 (Frozen Keras `.pb`/`.hdf5`) | Python 3.11+ / PyTorch 2.x & ONNX Runtime GPU ($15.0\times$ faster end-to-end, $82.1\times$ faster DeepHeartSeg) |
-| **Image Ingestion** | Folder structure (`scan.nrrd`) | Universal: DICOM Series (with slope/intercept), NIfTI, NRRD, MHA |
-| **Segmentation Engine** | Multi-step external tools: subprocess `TotalSegmentator` (nnUNet 1.5 mm isotropic) + 2-stage `DeepHeartSeg` (TF 1.14 `.pb`) | **Native MONAI & GPU Stack**: NVIDIA NGC / MONAI Model Zoo [`monai_wholebody_ct_segmentation`](https://catalog.ngc.nvidia.com/orgs/nvidia/monaitoolkit/models/monai_wholebody_ct_segmentation) (1.5 mm isotropic SegResNet, 104 labels: LA, LV, RA, RV, Aorta) + 2-stage `DeepHeartSeg` ONNX (`loc` + `heart`) + distilled 8-ch SegResNet |
+| **Image Ingestion** | Folder structure (`scan.nrrd`) | Universal: DICOM Series (`.dcm`, extensionless `IM_0001` / `IMediaExport` trees, with slope/intercept), NIfTI, NRRD, MHA |
+| **Segmentation Engine** | Multi-step external tools: subprocess `TotalSegmentator` (nnUNet 1.5 mm isotropic) + 2-stage `DeepHeartSeg` (TF 1.14 `.pb`) | **Native MONAI & GPU Stack**: NVIDIA NGC / MONAI Model Zoo [`wholeBody_ct_segmentation`](https://catalog.ngc.nvidia.com/orgs/nvidia/monaitoolkit/models/monai_wholebody_ct_segmentation) (1.5 mm isotropic SegResNet, 104 labels: LA, LV, RA, RV, Aorta) + `NV-Segment-CTMR` VISTA-3D 4-chamber + 2-stage `DeepHeartSeg` ONNX (`loc` + `heart`) + distilled 8-ch SegResNet |
 | **Validation Scale & Parity** | Baseline MGH manuscript values ($N=3$ demo) | **1,000-Patient Stanford COCA Validation**: Complete cohort validation across gated CS and non-gated chest CT; 4-checkpoint architectural parity audit with **100.0% exact bitwise match** ($\Delta = 0.00\text{ cm}^3, \Delta = 0.00\text{ HU}$, $\text{ICC} = 1.0000$, $\kappa = 1.0000$) |
-| **SaMD Regulatory Governance** | None (academic research prototype) | **FDA Class II 510(k) Ready**: IEC 62304 Class B traceability matrix, ISO 14971 FMEA risk controls, FDA PCCP bounds, automated DHF dossier export (`cardiac-fat-fl regulatory-export`), and FDA Section 524B CycloneDX SBOM |
+| **Path Toward SaMD Traceability (RUO)** | None (academic research prototype) | **RUO Traceability Scaffolding**: IEC 62304 requirement-to-test matrix template, ISO 14971 FMEA risk register, PCCP bounds, automated DHF summary export (`cardiac-fat-fl regulatory-export`), and CycloneDX SBOM *(Not FDA-cleared)* |
 | **Privacy & De-Identification** | Manual file handling | **HIPAA Safe Harbor & DICOM PS 3.15 Annex E**: Dual-mode operational boundary (clinical identified vs. research de-identified), pre-flight 18-attribute PHI auditor, and native RSNA Anonymizer V19 XML/JSON engine |
 | **Spatial Transforms** | SciPy / SimpleITK CPU routines | GPU-accelerated MONAI `MapTransforms` (Voronoi & radial dilation) |
-| **AI Radiologist Reasoning** | None | **NVIDIA NV-Reason-CT 3D VLM**: Primus 3D ViT + Qwen3.5-4B autoregressive radiologist clinical narrative grounded in computed EAT/PVAT biomarkers |
+| **Experimental 3D VLM Drafts (RUO)** | None | **NVIDIA NV-Reason-CT 3D VLM (Experimental)**: Optional Primus 3D ViT + Qwen3.5-4B unverified narrative draft with RUO limited-FOV hallucination guardrails |
 | **Clinical Edge & Deployment** | Manual CLI execution on host Python; no containerization or automated hospital staging | **Turnkey MONAI Deploy (MAP)** 3-operator DAG (`monai_deploy.py`), autonomous **PACS Watchdog & Auto-Router Daemon** (`cardiac-fat-fl daemon`), and containerized Kubernetes batch Jobs (`k8s/hospital-clinical-testbed.yaml`) |
 | **Distributed Orchestration** | Single-site workstation deployment | Multi-site **NVIDIA FLARE 2.5+** (FedBN + FedProx + SOTA Multi-Hospital Simulator) |
 | **Visualization & Reporting** | Manual 3D Slicer import; no standard DICOM export | Native **OHIF v3.13 Workstation** + **Direct PACS Push** (STOW-RS & C-STORE) + **DICOM-SEG** (.66.4) + **DICOM-SR TID 1500** (.88.34) + **DICOM Encapsulated PDF** (.104.1) & **HL7 FHIR R4/R5 Interoperability** |
@@ -120,7 +121,7 @@ Outputs:
 
 1. **Per-Participant Masks**: Written to each participant subfolder (`/path/to/cohort/<participant_id>/eat_pvat.seg.nrrd`).
 2. **Cohort Summary Table**: Written to the `--output-dir` (defaults to cohort root) as `cardiac_fat_measurements.csv` conforming to the exact 19-column clinical schema.
-3. **Chamber Backend Option**: `--chamber-backend monai|totalsegmentator|nvsegment|nvsegment_ct` (default: `monai`). Allows toggling between the 1.5mm NGC `monai_wholebody_ct_segmentation` SegResNet, `TotalSegmentator` (`Task253` / `heartchambers_highres` nnU-Net), and NVIDIA-MedTech VISTA-3D foundation models (`NV-Segment-CTMR` / `NV-Segment-CT`) for cardiac chamber derivation.
+3. **Chamber Backend Option**: `--chamber-backend monai|nvsegment_ctmr|totalsegmentator` (default: `monai`). Selects strictly between the 1.5 mm MONAI Model Zoo `wholeBody_ct_segmentation` SegResNet, NVIDIA-MedTech `NV-Segment-CTMR` (VISTA-3D 4-chamber foundation model), and `TotalSegmentator` (local v1 `Task253` via `nnunet` or licensed v2 `heartchambers_highres`) with no silent fallbacks. (`nvsegment_ct` is explicitly disabled for regional EAT/PVAT because it only segments the whole-heart envelope rather than individual chambers.)
 
 ### 3. Institutional PACS Archive Integration (DICOMweb STOW-RS & DIMSE C-STORE)
 
@@ -546,8 +547,8 @@ The pipeline modernizes foundational Python 2.7 / TensorFlow 1.14 subprocess scr
    cardiac-fat-fl download-models --include-nvsegment
    ```
 
-4. **NVIDIA NV-Reason-CT 3D Vision-Language AI Radiologist**:
-   - 3D ViT + Qwen3.5-4B generative report model producing SCCT findings, CRISP-CT inflammation reasoning, and structured EHR impressions:
+4. **NVIDIA NV-Reason-CT Experimental 3D VLM Draft Generator (RUO)**:
+   - Optional 3D ViT + Qwen3.5-4B generative model producing unverified narrative drafts (Research Use Only; requires `pip install -e ".[vlm]"` and independent physician review due to limited-FOV hallucination risk):
 
    ```bash
    # Downloads NV-Reason-CT from Hugging Face

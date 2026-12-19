@@ -2415,9 +2415,11 @@ def export_sample_to_ohif(
             shutil.rmtree(sub, ignore_errors=True)
         sub.mkdir(parents=True, exist_ok=True)
 
-    # 1. Discover or convert CT slices
+    # 1. Discover or convert CT slices (supports both .dcm and extensionless DICM series)
+    from cardiac_fat_fl.discovery import list_dicom_files
+
     raw_dcm = [
-        p for p in list(sample_path.glob("*.dcm")) + list(sample_path.glob("*/*.dcm"))
+        p for p in list_dicom_files(sample_path, recursive=True, max_depth=2)
         if not p.name.endswith("_seg.dcm") and not p.name.startswith("eat_pvat")
         and "ohif_export" not in p.parts
     ]
