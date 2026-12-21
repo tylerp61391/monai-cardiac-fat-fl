@@ -58,15 +58,19 @@ def find_dicom_instances_to_push(
     instances: List[Path] = []
 
     if include_ct:
-        # Search for CT slices in ohif_export or directory
+        # Search for CT slices in ohif_export or directory (supports .dcm and extensionless DICM slices)
+        from cardiac_fat_fl.discovery import list_dicom_files
+
         ct_dirs = [path / "ohif_export" / "ct", path / "ohif_export", path, path / "ct"]
         ct_files: List[Path] = []
         for d in ct_dirs:
             if d.exists() and d.is_dir():
                 dcms = sorted(
                     [
-                        f for f in d.glob("*.dcm")
-                        if "eat_pvat_seg" not in f.name.lower() and _is_dicom_file(f)
+                        f for f in list_dicom_files(d)
+                        if not f.name.lower().startswith("eat_pvat")
+                        and not f.name.lower().endswith("_seg.dcm")
+                        and _is_dicom_file(f)
                     ],
                     key=lambda p: p.name,
                 )
@@ -75,10 +79,18 @@ def find_dicom_instances_to_push(
                     break
 
         if not ct_files:
-            # Check subdirectories
-            for sub in path.iterdir():
+            # Check subdirectories (including nested OBJ_0001 hospital export folders)
+            for sub in sorted(path.iterdir(), key=lambda p: p.name):
                 if sub.is_dir() and sub.name != "ohif_export":
-                    dcms = sorted([f for f in sub.glob("*.dcm") if _is_dicom_file(f)])
+                    dcms = sorted(
+                        [
+                            f for f in list_dicom_files(sub, recursive=True, max_depth=2)
+                            if not f.name.lower().startswith("eat_pvat")
+                            and not f.name.lower().endswith("_seg.dcm")
+                            and _is_dicom_file(f)
+                        ],
+                        key=lambda p: p.name,
+                    )
                     if dcms:
                         ct_files = dcms
                         break
@@ -126,8 +138,10 @@ def find_dicom_instances_to_push(
         instances.append(found_report)
 
     if not instances and found_seg is None and found_sr is None and found_report is None:
-        # If no specific seg found, gather all .dcm files in path
-        all_dcms = [f for f in path.glob("*.dcm") if _is_dicom_file(f)]
+        # If no specific seg found, gather all DICOM files (.dcm or extensionless DICM) in path
+        from cardiac_fat_fl.discovery import list_dicom_files
+
+        all_dcms = [f for f in list_dicom_files(path, recursive=True, max_depth=2) if _is_dicom_file(f)]
         if all_dcms:
             instances.extend(all_dcms)
         else:

@@ -17,11 +17,20 @@ from typer.testing import CliRunner
 from cardiac_fat_fl.anatomy_segmenter import (
     TOTALSEG_TASK253_TO_CANONICAL,
     UnifiedAnatomySegmenter,
+    compute_physical_dilation_kernel,
+    detect_is_xyz,
     validate_chamber_backend,
 )
 from cardiac_fat_fl.cli import _process_one_participant, app
+from cardiac_fat_fl.clinical_report import (
+    COMPARTMENT_COLORS,
+    export_clinical_imaging_report,
+    generate_mpr_snapshot,
+)
 from cardiac_fat_fl.discovery import discover_participants, is_dicom_file, list_dicom_files
+from cardiac_fat_fl.measurement_schema import ReportedRegion, SegmentationCompartment
 from cardiac_fat_fl.nv_reason_reporter import get_default_nv_reason_model_dir
+from cardiac_fat_fl.pacs_client import find_dicom_instances_to_push
 from cardiac_fat_fl.regulatory_dossier import build_fda_510k_dhf_dossier
 
 runner = CliRunner()
@@ -208,3 +217,111 @@ def test_regulatory_dossier_explicit_ruo_framing() -> None:
     assert "Not FDA-cleared" in dossier["regulatory_status"]
     assert len(dossier["iec_62304_traceability_matrix"]) == 13
     assert len(dossier["iso_14971_risk_controls"]) == 6
+
+
+def test_detect_is_xyz_handles_long_thin_slice_volumes() -> None:
+    """Volumes with Z > X (e.g. 600-slice thin chest CTs) must not invert orientation."""
+    assert detect_is_xyz((600, 512, 512)) is False
+    assert detect_is_xyz((81, 512, 512)) is False
+    assert detect_is_xyz((512, 512, 600)) is True
+    assert detect_is_xyz((512, 512, 122)) is True
+    assert detect_is_xyz((512, 512, 512), axis_order="zyx") is False
+    assert detect_is_xyz((512, 512, 512), axis_order="xyz") is True
+
+    # Verify MPR snapshot stays right-side-up when Z > X in (Z, Y, X) layout
+    vol = np.full((72, 64, 64), -200.0, dtype=np.float32)
+    vol[36:, :, :] = 300.0
+    montage = np.array(generate_mpr_snapshot(image=vol, target_view_size=(120, 120), axis_order="zyx"))
+    coronal = montage[:, 128:248, :3].astype(np.float32)
+    assert coronal[30:55, 25:95].mean() > coronal[68:95, 25:95].mean() + 80.0
+
+
+def test_physical_sulcus_dilation_kernel_scales_with_slice_thickness() -> None:
+    """Sulcus dilation kernel must scale physically in mm instead of staying fixed at k=9 voxels."""
+    k_thin = compute_physical_dilation_kernel((0.488, 0.488, 0.625), is_xyz=False, radius_mm=3.0)
+    k_thick = compute_physical_dilation_kernel((0.488, 0.488, 2.500), is_xyz=False, radius_mm=3.0)
+    # In ZYX order, index 0 is Z: thick slices must use a smaller Z voxel kernel than thin slices
+    assert k_thin[0] > k_thick[0]
+    assert k_thick[0] == 3
+    assert k_thin[1] == k_thick[1]
+    assert all(k % 2 == 1 for k in k_thin + k_thick)
+
+
+def test_clinical_report_legend_colors_and_study_date_extraction(tmp_path: Path) -> None:
+    """HTML/PDF reports must pull DICOM StudyDate, avoid hardcoded 2026-10-29, and match COMPARTMENT_COLORS."""
+    import pydicom
+    import pymupdf as fitz  # pyright: ignore[reportMissingImports]
+
+    metrics = {
+        f"{ReportedRegion.EAT_TOTAL} Volume (cm3)": 120.0,
+        f"{ReportedRegion.EAT_TOTAL} Mean Attenuation (HU)": -75.0,
+        f"{ReportedRegion.PVAT_LAD} Volume (cm3)": 10.0,
+        f"{ReportedRegion.PVAT_LAD} Mean Attenuation (HU)": -74.0,
+    }
+    vol = np.full((24, 32, 32), -80.0, dtype=np.float32)
+    ds = pydicom.Dataset()
+    ds.StudyDate = "20260101"
+    ds.SliceThickness = "0.625"
+
+    out_with_dcm = tmp_path / "with_dcm"
+    arts = export_clinical_imaging_report(
+        output_dir=out_with_dcm,
+        metrics=metrics,
+        image=vol,
+        participant_id="PT_STUDYDATE",
+        source_ct_dcm=ds,
+    )
+    html = arts["report_html"].read_text(encoding="utf-8")
+    assert "2026-01-01" in html
+    assert "2026-10-29" not in html
+    for comp in (
+        SegmentationCompartment.EAT_TOTAL,
+        SegmentationCompartment.PVAT_LAD,
+        SegmentationCompartment.PVAT_LCX,
+        SegmentationCompartment.PVAT_RCA,
+    ):
+        r, g, b = COMPARTMENT_COLORS[comp]
+        assert f"rgb({r}, {g}, {b})" in html
+
+    doc = fitz.open(str(arts["report_pdf"]))
+    p1_text = doc[0].get_text()
+    doc.close()
+    assert "2026-01-01" in p1_text
+    assert "2026-10-29" not in p1_text
+
+    out_no_date = tmp_path / "no_date"
+    arts2 = export_clinical_imaging_report(
+        output_dir=out_no_date,
+        metrics=metrics,
+        participant_id="PT_NODATE",
+    )
+    html2 = arts2["report_html"].read_text(encoding="utf-8")
+    assert "Not recorded" in html2
+    assert "2026-10-29" not in html2
+
+
+def test_pacs_client_finds_extensionless_ct_dicoms(tmp_path: Path) -> None:
+    """find_dicom_instances_to_push(include_ct=True) must locate extensionless IM_0001 DICOM CT slices."""
+    import pydicom
+    from pydicom.dataset import FileDataset, FileMetaDataset
+    from pydicom.uid import CTImageStorage, ExplicitVRLittleEndian, generate_uid
+
+    study_dir = tmp_path / "SER_0000"
+    obj_dir = study_dir / "OBJ_0001"
+    obj_dir.mkdir(parents=True)
+
+    for idx in range(1, 4):
+        fm = FileMetaDataset()
+        fm.MediaStorageSOPClassUID = CTImageStorage
+        fm.MediaStorageSOPInstanceUID = generate_uid()
+        fm.TransferSyntaxUID = ExplicitVRLittleEndian
+        ds = FileDataset(str(obj_dir / f"IM_{idx:04d}"), {}, file_meta=fm, preamble=b"\x00" * 128)
+        ds.SOPClassUID = CTImageStorage
+        ds.SOPInstanceUID = fm.MediaStorageSOPInstanceUID
+        ds.Modality = "CT"
+        ds.save_as(str(obj_dir / f"IM_{idx:04d}"), enforce_file_format=True)
+
+    instances = find_dicom_instances_to_push(study_dir, include_ct=True)
+    names = [p.name for p in instances]
+    assert names == ["IM_0001", "IM_0002", "IM_0003"]
+

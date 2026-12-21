@@ -1044,7 +1044,7 @@ def create_dashboard_app(cohort_dir: Optional[Union[str, Path]] = None) -> Flask
             "DICOM PS 3.15 Annex E (Basic Confidentiality Profile)",
             "HIPAA Safe Harbor 45 CFR § 164.514(b)(2) (18 Identifiers)",
             "RSNA Anonymizer V19 (19.0.10) Cardiac CT Profile",
-            "FDA Class II 510(k) SaMD (21 CFR § 892.2050) / IEC 62304 Class B",
+            "Path Toward SaMD (RUO — IEC 62304 / ISO 14971 Traceability Templates)",
         ]
         payload["mandatory_geometry_tags"] = [
             {"tag": f"({g:04X},{e:04X})", "name": name}
@@ -2349,7 +2349,7 @@ DASHBOARD_HTML_TEMPLATE = """<!DOCTYPE html>
         <div>
           <div class="flex items-center gap-2 mb-1">
             <i class="fa-solid fa-shield-halved text-emerald-400 text-lg"></i>
-            <h2 class="text-base font-bold text-white">Dual-Mode Privacy Gate & FDA Class II 510(k) SaMD Architecture</h2>
+            <h2 class="text-base font-bold text-white">Dual-Mode Privacy Gate &amp; Path Toward SaMD Traceability (RUO)</h2>
             <span id="privacyStatusBadge" class="ml-2 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-emerald-950 text-emerald-300 border border-emerald-700/60">HIPAA / DICOM PS 3.15</span>
           </div>
           <p class="text-xs text-slate-400 max-w-3xl">
@@ -2360,10 +2360,10 @@ DASHBOARD_HTML_TEMPLATE = """<!DOCTYPE html>
           <a href="/api/privacy/rsna-config?project_name=CardiacFatResearch&site_id=SITE01" download class="px-3.5 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-sky-300 border border-slate-600 text-xs font-semibold transition flex items-center gap-1.5 shadow">
             <i class="fa-solid fa-file-shield text-sky-400"></i> RSNA V19 Config
           </a>
-          <a href="/api/regulatory/dhf?format=pdf" target="_blank" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow" title="Open 3-Page FDA Class II 510(k) Design History File (DHF) Evidence Dossier PDF">
-            <i class="fa-solid fa-file-contract"></i> FDA 510(k) DHF PDF
+          <a href="/api/regulatory/dhf?format=pdf" target="_blank" class="px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow" title="Open 3-Page Path-Toward-SaMD Design History File (DHF) Traceability Template PDF (Research Use Only)">
+            <i class="fa-solid fa-file-contract"></i> SaMD DHF Template PDF
           </a>
-          <a href="/api/regulatory/dhf?format=json" download class="px-3.5 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-indigo-300 border border-slate-600 text-xs font-semibold transition flex items-center gap-1.5 shadow" title="Download machine-readable FDA 510(k) DHF JSON">
+          <a href="/api/regulatory/dhf?format=json" download class="px-3.5 py-2 rounded-lg bg-slate-700 hover:bg-slate-600 text-indigo-300 border border-slate-600 text-xs font-semibold transition flex items-center gap-1.5 shadow" title="Download machine-readable SaMD DHF Traceability Template JSON (RUO)">
             <i class="fa-solid fa-file-code"></i> DHF JSON
           </a>
           <a href="/api/regulatory/blueprint?format=pdf" target="_blank" class="px-3.5 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-semibold transition flex items-center gap-1.5 shadow">
@@ -2523,10 +2523,10 @@ DASHBOARD_HTML_TEMPLATE = """<!DOCTYPE html>
             </div>
             <div>
               <h4 class="text-xs font-bold text-white flex items-center gap-1.5 uppercase tracking-wider">
-                NVIDIA NV-Reason-CT Radiologist Analysis
-                <span class="px-1.5 py-0.2 rounded text-[9px] bg-purple-900/80 text-purple-200 border border-purple-500/40">3D VLM</span>
+                NVIDIA NV-Reason-CT Experimental VLM Draft (RUO)
+                <span class="px-1.5 py-0.2 rounded text-[9px] bg-amber-900/80 text-amber-200 border border-amber-500/40">3D VLM &bull; UNVERIFIED</span>
               </h4>
-              <p class="text-[10px] text-slate-400">Primus 3D ViT + Qwen3.5-4B Autoregressive Clinical Reasoning</p>
+              <p class="text-[10px] text-slate-400">Primus 3D ViT + Qwen3.5-4B (Research Use Only — verify against deterministic EAT/PVAT biomarkers)</p>
             </div>
           </div>
           <div class="flex items-center gap-2">
@@ -4718,7 +4718,7 @@ DASHBOARD_HTML_TEMPLATE = """<!DOCTYPE html>
       const text = document.getElementById('modalVlmText').innerText;
       if (!text) return;
       navigator.clipboard.writeText(text).then(() => {
-        alert('AI Radiologist Narrative copied to clipboard!');
+        alert('Experimental VLM draft copied to clipboard (Research Use Only).');
       }).catch(() => {
         alert('Could not copy to clipboard.');
       });

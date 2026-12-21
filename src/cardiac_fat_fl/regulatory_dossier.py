@@ -306,7 +306,7 @@ def generate_fda_510k_dhf_pdf(
     total_pages = 3 if fig_png.is_file() else 2
 
     # Footer Page 1
-    p1.insert_text((28, 772), "monai-cardiac-fat-fl | FDA 510(k) SaMD Design History File (DHF) Evidence Package", fontsize=7.0, fontname="helv", color=slate)
+    p1.insert_text((28, 772), "monai-cardiac-fat-fl | Path Toward SaMD — DHF Traceability Template (Research Use Only, Not FDA-Cleared)", fontsize=7.0, fontname="helv", color=slate)
     p1.insert_text((540, 772), f"Page 1 of {total_pages}", fontsize=7.0, fontname="helv", color=slate)
 
     # ================= PAGE 2: ISO 14971 RISK MANAGEMENT, PCCP & CRYPTOGRAPHIC MANIFEST =================
@@ -402,7 +402,7 @@ def generate_fda_510k_dhf_pdf(
         p2.insert_text((295, y + 12), item["sha256_digest"], fontsize=6.4, fontname="cour", color=teal)
         y += row_h
 
-    p2.insert_text((28, 772), "monai-cardiac-fat-fl | FDA 510(k) SaMD Design History File (DHF) Evidence Package", fontsize=7.0, fontname="helv", color=slate)
+    p2.insert_text((28, 772), "monai-cardiac-fat-fl | Path Toward SaMD — DHF Traceability Template (Research Use Only, Not FDA-Cleared)", fontsize=7.0, fontname="helv", color=slate)
     p2.insert_text((540, 772), f"Page 2 of {total_pages}", fontsize=7.0, fontname="helv", color=slate)
 
     # Embed Big Picture Figure on Page 3 if available
@@ -411,7 +411,7 @@ def generate_fda_510k_dhf_pdf(
         p3.draw_rect(fitz.Rect(0, 0, 792, 42), color=navy, fill=navy)
         p3.insert_text((28, 25), "APPENDIX A: END-TO-END CLINICAL & FEDERATED SaMD SYSTEM ARCHITECTURE BLUEPRINT", fontsize=10.5, fontname="helv", color=white)
         p3.insert_image(fitz.Rect(20, 50, 772, 580), filename=str(fig_png), keep_proportion=True)
-        p3.insert_text((28, 598), "monai-cardiac-fat-fl | FDA 510(k) SaMD Design History File (DHF) Evidence Package", fontsize=7.0, fontname="helv", color=slate)
+        p3.insert_text((28, 598), "monai-cardiac-fat-fl | Path Toward SaMD — DHF Traceability Template (Research Use Only, Not FDA-Cleared)", fontsize=7.0, fontname="helv", color=slate)
         p3.insert_text((720, 598), "Page 3 of 3", fontsize=7.0, fontname="helv", color=slate)
 
     doc.save(str(out_path), deflate=True, garbage=4, clean=True)

@@ -220,6 +220,11 @@ class ComputeEatPvatMasksd(MapTransform):
 
         ct_obj = d[self.ct_key]
         ct_arr, spacing = self._extract_array_and_spacing(ct_obj)
+        axis_order: Optional[str] = None
+        if isinstance(ct_obj, MetaTensor) and isinstance(ct_obj.meta, dict):
+            axis_order = ct_obj.meta.get("axis_order")
+            if axis_order is None and str(ct_obj.meta.get("format", "")).upper() == "DICOM":
+                axis_order = "zyx"
 
         # Obtain anatomy masks
         anatomy: Optional[AnatomyMasks] = None
@@ -240,7 +245,7 @@ class ComputeEatPvatMasksd(MapTransform):
                 )
 
         if anatomy is None:
-            anatomy = self._segmenter.segment(ct_arr, spacing=spacing)
+            anatomy = self._segmenter.segment(ct_arr, spacing=spacing, axis_order=axis_order)
 
         use_cfq_morphology = self.morphology_mode == "cardiacfatquant" or (
             self.morphology_mode == "auto"

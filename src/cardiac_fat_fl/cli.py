@@ -1621,11 +1621,13 @@ def report_cmd(
     voxel_spacing_mm: Optional[Tuple[float, float, float]] = mask_spacing
     slice_thickness_mm: Optional[float] = mask_spacing[2] if mask_spacing is not None else None
     source_ct_dcm: Optional[Any] = None
+    ct_axis_order: Optional[str] = None
 
     if found_ct:
         try:
             ct_meta = read_medical_image_as_metatensor(found_ct)
             ct_image_np = ct_meta.cpu().numpy() if hasattr(ct_meta, "cpu") else np.asarray(ct_meta)
+            ct_axis_order = ct_meta.meta.get("axis_order")
             if "spacing" in ct_meta.meta and len(ct_meta.meta["spacing"]) >= 3:
                 sp = ct_meta.meta["spacing"]
                 voxel_spacing_mm = (float(sp[0]), float(sp[1]), float(sp[2]))
@@ -1686,6 +1688,7 @@ def report_cmd(
         ai_reasoning_narrative=ai_narrative,
         slice_thickness_mm=slice_thickness_mm,
         voxel_spacing_mm=voxel_spacing_mm,
+        axis_order=ct_axis_order,
     )
 
     console.print("\n[bold green]Report bundle successfully generated:[/bold green]")
@@ -2150,13 +2153,13 @@ def regulatory_export(
         Path("docs/regulatory/FDA_510k_SaMD_DHF_Evidence_Dossier.pdf"),
         "--output-pdf",
         "-o",
-        help="Destination path for the vector PDF FDA 510(k) DHF Evidence Dossier.",
+        help="Destination path for the vector PDF Path-Toward-SaMD DHF Traceability Template (RUO).",
     ),
     output_json: Optional[Path] = typer.Option(
         None,
         "--output-json",
         "-j",
-        help="Optional destination path for the machine-readable JSON DHF Dossier.",
+        help="Optional destination path for the machine-readable JSON DHF Traceability Template (RUO).",
     ),
     cohort_dir: Optional[Path] = typer.Option(
         None,
@@ -2165,7 +2168,7 @@ def regulatory_export(
         help="Optional cohort directory to include live clinical verification metrics.",
     ),
 ) -> None:
-    """Generate an FDA Class II 510(k) / SaMD Design History File (DHF) Evidence Dossier (PDF & JSON)."""
+    """Generate a Path-Toward-SaMD Design History File (DHF) Traceability Template (RUO — PDF & JSON)."""
     from cardiac_fat_fl.regulatory_dossier import (
         build_fda_510k_dhf_dossier,
         generate_fda_510k_dhf_pdf,
@@ -2179,14 +2182,14 @@ def regulatory_export(
         cohort_summary = ds.compute_summary_analytics()
 
     pdf_out = generate_fda_510k_dhf_pdf(output_pdf_path=output_pdf, cohort_summary=cohort_summary)
-    console.print(f"[bold green]Exported FDA 510(k) SaMD DHF PDF Dossier:[/bold green] {pdf_out}")
+    console.print(f"[bold green]Exported SaMD DHF Traceability Template PDF (RUO):[/bold green] {pdf_out}")
     if output_json:
         import json
 
         dossier = build_fda_510k_dhf_dossier(cohort_summary=cohort_summary)
         output_json.parent.mkdir(parents=True, exist_ok=True)
         output_json.write_text(json.dumps(dossier, indent=2), encoding="utf-8")
-        console.print(f"[bold green]Exported FDA 510(k) SaMD DHF JSON Dossier:[/bold green] {output_json}")
+        console.print(f"[bold green]Exported SaMD DHF Traceability Template JSON (RUO):[/bold green] {output_json}")
 
 
 if __name__ == "__main__":

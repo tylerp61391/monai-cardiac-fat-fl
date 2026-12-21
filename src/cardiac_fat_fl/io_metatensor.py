@@ -144,6 +144,7 @@ def read_medical_image_as_metatensor(path_or_dir: Union[str, Path]) -> MetaTenso
             "direction": list(direction),
             "filename_or_obj": str(p),
             "format": "DICOM",
+            "axis_order": "zyx",
         }
 
         tensor_data = torch.from_numpy(data_np).unsqueeze(0)  # Shape (1, D, H, W)
@@ -194,6 +195,7 @@ def read_medical_image_as_metatensor(path_or_dir: Union[str, Path]) -> MetaTenso
         "direction": list(direction),
         "filename_or_obj": str(p),
         "format": p.suffix.upper(),
+        "axis_order": "zyx",
     }
     tensor_data = torch.from_numpy(data_np).unsqueeze(0)
     return MetaTensor(tensor_data, affine=torch.from_numpy(affine), meta=meta)

@@ -227,12 +227,26 @@ def evaluate_clinical_risk(
     )
 
 
+def _format_dicom_study_date(source_ct_dcm: Optional[Dataset]) -> Optional[str]:
+    """Extract and format DICOM StudyDate (YYYYMMDD -> YYYY-MM-DD) when present."""
+    if source_ct_dcm is None:
+        return None
+    for attr in ("StudyDate", "AcquisitionDate", "ContentDate"):
+        raw = str(getattr(source_ct_dcm, attr, "") or "").strip()
+        if len(raw) == 8 and raw.isdigit():
+            return f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}"
+        if raw:
+            return raw
+    return None
+
+
 def generate_mpr_snapshot(
     image: np.ndarray,
     mask: Optional[np.ndarray] = None,
     wl: float = 40.0,
     ww: float = 400.0,
     target_view_size: Tuple[int, int] = (320, 320),
+    axis_order: Optional[str] = None,
 ) -> Image.Image:
     """Generate a composite 3-view orthogonal MPR snapshot (Axial, Coronal, Sagittal).
 
@@ -270,8 +284,10 @@ def generate_mpr_snapshot(
     c1 = int(np.clip(c1, 0, image.shape[1] - 1))
     c2 = int(np.clip(c2, 0, image.shape[2] - 1))
 
-    # Check whether image orientation is (X, Y, Z) or (Z, Y, X)
-    if image.shape[2] < min(image.shape[0], image.shape[1]):
+    # Determine orientation safely using explicit axis_order or in-plane matrix matching
+    from cardiac_fat_fl.anatomy_segmenter import detect_is_xyz
+
+    if detect_is_xyz(image.shape, axis_order=axis_order):
         cx, cy, cz = c0, c1, c2
         axial_slice = image[:, :, cz].T
         coronal_slice = image[:, cy, :].T[::-1, :]
@@ -402,7 +418,7 @@ def generate_clinical_report_html(
     pvat_total_vol = metrics.get(f"{ReportedRegion.PVAT_TOTAL} Volume (cm3)", 0.0)
     metrics.get(f"{ReportedRegion.PVAT_TOTAL} Mean Attenuation (HU)", float("nan"))
 
-    exam_date_str = exam_date or "2026-10-29"
+    exam_date_str = exam_date or "Not recorded"
 
     # Vessel rows HTML
     vessel_rows_html = ""
@@ -432,6 +448,23 @@ def generate_clinical_report_html(
         </tr>
         """
 
+    mpr_legend_items = [
+        ("EAT", COMPARTMENT_COLORS[SegmentationCompartment.EAT_TOTAL]),
+        ("LA", COMPARTMENT_COLORS[SegmentationCompartment.EAT_LA]),
+        ("LV", COMPARTMENT_COLORS[SegmentationCompartment.EAT_LV]),
+        ("RA", COMPARTMENT_COLORS[SegmentationCompartment.EAT_RA]),
+        ("RV", COMPARTMENT_COLORS[SegmentationCompartment.EAT_RV]),
+        ("LAD", COMPARTMENT_COLORS[SegmentationCompartment.PVAT_LAD]),
+        ("LCX", COMPARTMENT_COLORS[SegmentationCompartment.PVAT_LCX]),
+        ("RCA", COMPARTMENT_COLORS[SegmentationCompartment.PVAT_RCA]),
+    ]
+    mpr_legend_html = "\n              ".join(
+        f'<span class="inline-flex items-center space-x-1"><span class="inline-block w-2.5 h-2.5 rounded-full" '
+        f'style="background-color: rgb({rgb[0]}, {rgb[1]}, {rgb[2]});"></span>'
+        f'<span class="text-xs text-slate-300">{lbl}</span></span>'
+        for lbl, rgb in mpr_legend_items
+    )
+
     mpr_section_html = ""
     if mpr_data_uri:
         mpr_section_html = f"""
@@ -443,11 +476,8 @@ def generate_clinical_report_html(
               </h3>
               <p class="text-xs text-slate-400">Soft Tissue Window (WL: 40 HU, WW: 400 HU) with 8-compartment alpha-blended overlays</p>
             </div>
-            <div class="flex items-center space-x-2">
-              <span class="inline-block w-2.5 h-2.5 rounded-full bg-cyan-400"></span><span class="text-xs text-slate-300">LAD</span>
-              <span class="inline-block w-2.5 h-2.5 rounded-full bg-blue-500"></span><span class="text-xs text-slate-300">LCX</span>
-              <span class="inline-block w-2.5 h-2.5 rounded-full bg-yellow-400"></span><span class="text-xs text-slate-300">RCA</span>
-              <span class="inline-block w-2.5 h-2.5 rounded-full bg-red-500"></span><span class="text-xs text-slate-300">EAT</span>
+            <div class="flex flex-wrap items-center gap-2.5">
+              {mpr_legend_html}
             </div>
           </div>
           <div class="flex justify-center rounded-lg overflow-hidden border border-slate-700 bg-black p-1">
@@ -717,9 +747,10 @@ def generate_clinical_report_pdf(
     page.insert_text(fitz.Point(50, 88), "Automated 3D WholeBody SegResNet & CRISP-CT Coronary Inflammation Analysis", fontsize=7.5, color=(0.7, 0.8, 0.9), fontname="helv")
 
     # Patient Details Box
+    exam_date_str = exam_date or "Not recorded"
     page.draw_rect(fitz.Rect(380, 40, 566, 88), color=(0.1, 0.2, 0.4), fill=(0.08, 0.16, 0.35))
     page.insert_text(fitz.Point(390, 53), f"Patient ID:  {participant_id}", fontsize=7.5, color=(1, 1, 1), fontname="helv")
-    page.insert_text(fitz.Point(390, 64), f"Exam Date:   {exam_date or '2026-10-29'}", fontsize=7.5, color=(0.8, 0.85, 0.9), fontname="helv")
+    page.insert_text(fitz.Point(390, 64), f"Exam Date:   {exam_date_str}", fontsize=7.5, color=(0.8, 0.85, 0.9), fontname="helv")
     slice_label = f"{risk.slice_thickness_mm:.3g} mm" if risk.slice_thickness_mm is not None else "Not specified"
     page.insert_text(fitz.Point(390, 75), f"Slice Thick: {slice_label}", fontsize=7.5, color=(0.8, 0.85, 0.9), fontname="helv")
     page.insert_text(fitz.Point(390, 85), "Status:      Research Use Only (RUO)", fontsize=7.0, color=(0.98, 0.8, 0.3), fontname="helv")
@@ -787,6 +818,24 @@ def generate_clinical_report_pdf(
         page.draw_rect(fitz.Rect(36, 290, 576, 520), color=(0.1, 0.15, 0.25), fill=(0.05, 0.07, 0.12))
         page.insert_text(fitz.Point(46, 305), "3-VIEW ORTHOGONAL MULTI-PLANAR RECONSTRUCTION (MPR) WITH AI OVERLAYS", fontsize=8, color=(0.3, 0.75, 0.95), fontname="helv")
         page.insert_text(fitz.Point(46, 316), "Axial (Z), Coronal (Y), and Sagittal (X) cardiac planes with 8-compartment adipose masks", fontsize=7, color=(0.6, 0.65, 0.7), fontname="helv")
+
+        # Synchronized 8-compartment color key directly from COMPARTMENT_COLORS
+        pdf_legend = [
+            ("EAT", COMPARTMENT_COLORS[SegmentationCompartment.EAT_TOTAL]),
+            ("LA", COMPARTMENT_COLORS[SegmentationCompartment.EAT_LA]),
+            ("LV", COMPARTMENT_COLORS[SegmentationCompartment.EAT_LV]),
+            ("RA", COMPARTMENT_COLORS[SegmentationCompartment.EAT_RA]),
+            ("RV", COMPARTMENT_COLORS[SegmentationCompartment.EAT_RV]),
+            ("LAD", COMPARTMENT_COLORS[SegmentationCompartment.PVAT_LAD]),
+            ("LCX", COMPARTMENT_COLORS[SegmentationCompartment.PVAT_LCX]),
+            ("RCA", COMPARTMENT_COLORS[SegmentationCompartment.PVAT_RCA]),
+        ]
+        lx = 342
+        for lbl, rgb in pdf_legend:
+            col = (rgb[0] / 255.0, rgb[1] / 255.0, rgb[2] / 255.0)
+            page.draw_rect(fitz.Rect(lx, 310, lx + 6, 316), color=col, fill=col)
+            page.insert_text(fitz.Point(lx + 8, 316), lbl, fontsize=6.2, color=(0.82, 0.86, 0.92), fontname="helv")
+            lx += 28 if len(lbl) == 3 else 25
 
         buf = io.BytesIO()
         mpr_image.save(buf, format="PNG")
@@ -862,7 +911,7 @@ def generate_clinical_report_pdf(
 
         page2.draw_rect(fitz.Rect(380, 42, 566, 74), color=(0.1, 0.2, 0.4), fill=(0.08, 0.16, 0.35))
         page2.insert_text(fitz.Point(390, 54), f"Patient ID:  {participant_id}", fontsize=7.5, color=(1, 1, 1), fontname="helv")
-        page2.insert_text(fitz.Point(390, 66), f"Exam Date:   {exam_date or '2026-10-29'}", fontsize=7.5, color=(0.8, 0.85, 0.9), fontname="helv")
+        page2.insert_text(fitz.Point(390, 66), f"Exam Date:   {exam_date_str}", fontsize=7.5, color=(0.8, 0.85, 0.9), fontname="helv")
 
         page2.draw_rect(fitz.Rect(36, 86, 576, 114), color=(0.85, 0.55, 0.1), fill=(1.0, 0.97, 0.9))
         page2.insert_textbox(
@@ -978,6 +1027,7 @@ def export_clinical_imaging_report(
     ai_reasoning_narrative: Optional[str] = None,
     slice_thickness_mm: Optional[float] = None,
     voxel_spacing_mm: Optional[Sequence[float]] = None,
+    axis_order: Optional[str] = None,
 ) -> Dict[str, Path]:
     """Export the complete clinical imaging report bundle (HTML, PDF, DICOM Encapsulated PDF, and MPR PNG).
 
@@ -987,6 +1037,7 @@ def export_clinical_imaging_report(
     out_path = Path(output_dir).resolve()
     out_path.mkdir(parents=True, exist_ok=True)
 
+    resolved_exam_date = exam_date or _format_dicom_study_date(source_ct_dcm)
     resolved_thickness = slice_thickness_mm
     if resolved_thickness is None and source_ct_dcm is not None:
         raw_st = getattr(source_ct_dcm, "SliceThickness", None) or getattr(source_ct_dcm, "SpacingBetweenSlices", None)
@@ -1001,7 +1052,7 @@ def export_clinical_imaging_report(
     mpr_png_path = out_path / "mpr_montage.png"
     if image is not None:
         try:
-            mpr_img = generate_mpr_snapshot(image=image, mask=mask)
+            mpr_img = generate_mpr_snapshot(image=image, mask=mask, axis_order=axis_order)
             mpr_img.save(mpr_png_path, format="PNG")
             logger.info("Generated MPR snapshot montage: %s", mpr_png_path)
         except Exception as exc:
@@ -1013,7 +1064,7 @@ def export_clinical_imaging_report(
         participant_id=participant_id,
         mpr_image=mpr_img,
         ohif_viewer_url=ohif_viewer_url,
-        exam_date=exam_date,
+        exam_date=resolved_exam_date,
         ai_reasoning_narrative=ai_reasoning_narrative,
         slice_thickness_mm=resolved_thickness,
         voxel_spacing_mm=voxel_spacing_mm,
@@ -1028,7 +1079,7 @@ def export_clinical_imaging_report(
         metrics=metrics,
         participant_id=participant_id,
         mpr_image=mpr_img,
-        exam_date=exam_date,
+        exam_date=resolved_exam_date,
         ai_reasoning_narrative=ai_reasoning_narrative,
         slice_thickness_mm=resolved_thickness,
         voxel_spacing_mm=voxel_spacing_mm,

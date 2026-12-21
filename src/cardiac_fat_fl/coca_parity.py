@@ -1068,7 +1068,9 @@ def _quantify_8ch_mask_harvard_repo(
     if cfq_meas is None:
         return _quantify_8ch_mask(ct_arr, mask_8ch, spacing)
 
-    is_xyz = ct_arr.shape[0] > ct_arr.shape[2] and ct_arr.shape[0] >= 256
+    from cardiac_fat_fl.anatomy_segmenter import detect_is_xyz
+
+    is_xyz = detect_is_xyz(ct_arr.shape)
     ct_zyx = ct_arr.transpose(2, 1, 0) if is_xyz else ct_arr
     m_zyx = mask_8ch.transpose(0, 3, 2, 1) if is_xyz else mask_8ch
     sx, sy, sz = float(spacing[0]), float(spacing[1]), float(spacing[2])
@@ -1137,7 +1139,9 @@ def _run_cloned_harvard_repo_stage3(
             aorta=aorta,
         )
 
-    is_xyz = ct_arr.shape[0] > ct_arr.shape[2] and ct_arr.shape[0] >= 256
+    from cardiac_fat_fl.anatomy_segmenter import detect_is_xyz
+
+    is_xyz = detect_is_xyz(ct_arr.shape)
     if is_xyz:
         ct_zyx = ct_arr.transpose(2, 1, 0)
         heart_zyx = (pericardium > 0).transpose(2, 1, 0).astype(np.uint8)

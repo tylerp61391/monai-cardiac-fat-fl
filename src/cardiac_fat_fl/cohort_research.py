@@ -367,6 +367,11 @@ class CohortDataset:
                 else:
                     if ename_l.endswith(".dcm"):
                         has_dcm_file = True
+                    elif not has_dcm_file and "." not in ename and ename_l != "dicomdir":
+                        from cardiac_fat_fl.discovery import is_dicom_file
+
+                        if is_dicom_file(full_p):
+                            has_dcm_file = True
                     matched = (
                         fnmatch.fnmatch(rel_p, pat_lower) or fnmatch.fnmatch(rel_p, f"*/{pat_lower}")
                         if has_slash

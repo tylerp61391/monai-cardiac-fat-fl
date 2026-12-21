@@ -114,6 +114,51 @@ TOTALSEG_V2_HEARTCHAMBERS_TO_CANONICAL: Dict[int, int] = {
 }
 
 
+def detect_is_xyz(shape: Sequence[int], axis_order: Optional[str] = None) -> bool:
+    """Determine whether a 3D array is ordered ``(X, Y, Z)`` (True) or ``(Z, Y, X)`` (False).
+
+    Uses explicit *axis_order* metadata when available (``'xyz'`` or ``'zyx'``).
+    Otherwise checks which two axes form the equal in-plane CT matrix so thin-slice
+    volumes with ``Z > X`` (e.g. ``(600, 512, 512)``) are never misclassified as ``(X, Y, Z)``.
+    """
+    if axis_order is not None:
+        norm = str(axis_order).strip().lower()
+        if norm == "xyz":
+            return True
+        if norm == "zyx":
+            return False
+    if len(shape) < 3:
+        return False
+    d0, d1, d2 = int(shape[0]), int(shape[1]), int(shape[2])
+    if d1 == d2 and d0 != d1:
+        return False  # (Z, Y, X) — e.g. (81, 512, 512) or (600, 512, 512)
+    if d0 == d1 and d0 != d2:
+        return True   # (X, Y, Z) — e.g. (512, 512, 122) or (512, 512, 600)
+    if d0 == d1 == d2:
+        return False  # Cubic volume defaults to (Z, Y, X)
+    return d2 < min(d0, d1)
+
+
+def compute_physical_dilation_kernel(
+    spacing: Union[Tuple[float, float, float], Sequence[float]],
+    is_xyz: bool,
+    radius_mm: float = 3.0,
+    max_kernel: int = 15,
+) -> Tuple[int, int, int]:
+    """Compute odd 3D max-pool kernel sizes ``(k0, k1, k2)`` matching a physical radius in mm."""
+    sx, sy, sz = float(spacing[0]), float(spacing[1]), float(spacing[2])
+    axis_spacings = (sx, sy, sz) if is_xyz else (sz, sy, sx)
+    kernels: List[int] = []
+    for sp in axis_spacings:
+        sp_safe = max(abs(sp), 1e-3)
+        rad_vox = max(1, int(round(radius_mm / sp_safe)))
+        k = min(max_kernel, 2 * rad_vox + 1)
+        if k % 2 == 0:
+            k += 1
+        kernels.append(k)
+    return (kernels[0], kernels[1], kernels[2])
+
+
 def validate_chamber_backend(chamber_backend: str) -> str:
     """Validate and normalize *chamber_backend*, rejecting broken/unsupported backends."""
     normalized = chamber_backend.strip().lower()
@@ -330,16 +375,20 @@ class UnifiedAnatomySegmenter:
         self,
         image_hu: Union[np.ndarray, torch.Tensor],
         spacing: Union[Tuple[float, float, float], Sequence[float]] = (1.0, 1.0, 1.0),
+        axis_order: Optional[str] = None,
     ) -> AnatomyMasks:
         """Run anatomy segmentation on a 3D cardiac CT scan.
 
         Args:
             image_hu: 3D CT image in Hounsfield Units (shape: D, H, W or X, Y, Z).
             spacing: Voxel spacing (sx, sy, sz) in millimeters.
+            axis_order: Optional explicit axis order ('zyx' or 'xyz').
 
         Returns:
             AnatomyMasks object containing binary masks for all required structures.
         """
+        if axis_order is None and hasattr(image_hu, "meta") and isinstance(getattr(image_hu, "meta"), dict):
+            axis_order = getattr(image_hu, "meta").get("axis_order")
         if isinstance(image_hu, torch.Tensor):
             arr = image_hu.detach().cpu().numpy().astype(np.float32)
         else:
@@ -347,7 +396,7 @@ class UnifiedAnatomySegmenter:
 
         is_clinical_scan = max(arr.shape) >= 128
         if self.backend == "onnx" and self.onnx_session is not None:
-            return self._segment_onnx(arr, spacing)
+            return self._segment_onnx(arr, spacing, axis_order=axis_order)
         elif self.backend == "monai" and self.torch_model is not None and self.model_path is not None:
             return self._segment_monai(arr, spacing)
         elif is_clinical_scan and self.backend != "heuristic":
@@ -357,7 +406,7 @@ class UnifiedAnatomySegmenter:
                 "Run 'cardiac-fat-fl download-models' to install weights."
             )
         else:
-            return self._segment_heuristic(arr, spacing)
+            return self._segment_heuristic(arr, spacing, axis_order=axis_order)
 
     def _segment_monai(
         self,
@@ -405,6 +454,7 @@ class UnifiedAnatomySegmenter:
         self,
         arr: np.ndarray,
         spacing: Union[Tuple[float, float, float], Sequence[float]],
+        axis_order: Optional[str] = None,
     ) -> AnatomyMasks:
         """Run ONNX runtime model inference supporting DeepHeartSeg and multi-channel models."""
         assert self.onnx_session is not None
@@ -427,13 +477,19 @@ class UnifiedAnatomySegmenter:
                         return_checkpoints=False,
                     )
                     if isinstance(curated_peri, np.ndarray) and np.any(curated_peri):
-                        multilabel_map = self._run_chamber_segmentation(arr, spacing)
-                        return self._derive_chambers_and_vessels(curated_peri, arr, multilabel_map=multilabel_map)
+                        multilabel_map = self._run_chamber_segmentation(arr, spacing, axis_order=axis_order)
+                        return self._derive_chambers_and_vessels(
+                            curated_peri,
+                            arr,
+                            multilabel_map=multilabel_map,
+                            spacing=spacing,
+                            axis_order=axis_order,
+                        )
                 except Exception:
                     pass
 
-            # Check axis ordering: NRRD volumes typically arrive as (X, Y, Z) where Z (slices) < X (in-plane)
-            is_xyz = arr.shape[0] > arr.shape[2] and arr.shape[0] >= 256
+            # Check axis ordering safely (handles thin-slice Z > X volumes)
+            is_xyz = detect_is_xyz(arr.shape, axis_order=axis_order)
             if is_xyz:
                 # Transpose from (X, Y, Z) to (Z, Y, X) for DeepHeartSeg 3D CNN
                 arr_zyx = arr.transpose(2, 1, 0)
@@ -496,9 +552,15 @@ class UnifiedAnatomySegmenter:
                 pericardium = pericardium_zyx
 
             # Run cardiac chamber segmentation (MONAI wholeBody_ct_segmentation or TotalSegmentator)
-            multilabel_map = self._run_chamber_segmentation(arr, spacing)
+            multilabel_map = self._run_chamber_segmentation(arr, spacing, axis_order=axis_order)
             # Combine chamber/vessel labels with DeepHeartSeg pericardium envelope
-            return self._derive_chambers_and_vessels(pericardium, arr, multilabel_map=multilabel_map)
+            return self._derive_chambers_and_vessels(
+                pericardium,
+                arr,
+                multilabel_map=multilabel_map,
+                spacing=spacing,
+                axis_order=axis_order,
+            )
 
         # Standard 8-channel ONNX model
         norm = np.clip((arr - (-200.0)) / (800.0 - (-200.0)), 0.0, 1.0).astype(np.float32)
@@ -525,6 +587,7 @@ class UnifiedAnatomySegmenter:
         self,
         arr: np.ndarray,
         spacing: Union[Tuple[float, float, float], Sequence[float]],
+        axis_order: Optional[str] = None,
     ) -> Optional[np.ndarray]:
         """Dispatch cardiac chamber segmentation strictly to the requested backend without silent fallbacks."""
         ch_backend = validate_chamber_backend(getattr(self, "chamber_backend", "monai"))
@@ -533,7 +596,7 @@ class UnifiedAnatomySegmenter:
             return None
 
         if ch_backend in ("nvsegment", "nvsegment_ctmr", "vista3d"):
-            nv_res = self._run_nvsegment_segmentation(arr, spacing)
+            nv_res = self._run_nvsegment_segmentation(arr, spacing, axis_order=axis_order)
             if nv_res is None:
                 detail = getattr(self, "_nvsegment_load_error", None) or "NV-Segment-CTMR model not loaded"
                 raise RuntimeError(
@@ -545,9 +608,9 @@ class UnifiedAnatomySegmenter:
             return nv_res
 
         if ch_backend == "totalsegmentator":
-            return self._run_totalsegmentator(arr, spacing)
+            return self._run_totalsegmentator(arr, spacing, axis_order=axis_order)
 
-        wb_res = self._run_wholebody_segmentation(arr, spacing)
+        wb_res = self._run_wholebody_segmentation(arr, spacing, axis_order=axis_order)
         if wb_res is None:
             detail = getattr(self, "_wholebody_load_error", None) or "wholeBody_ct_segmentation model not loaded"
             raise RuntimeError(
@@ -569,6 +632,7 @@ class UnifiedAnatomySegmenter:
         self,
         arr: np.ndarray,
         spacing: Union[Tuple[float, float, float], Sequence[float]],
+        axis_order: Optional[str] = None,
     ) -> Optional[np.ndarray]:
         """Run NVIDIA MedTech NV-Segment-CTMR (VISTA-3D) to extract cardiac chamber and vessel labels."""
         if getattr(self, "nvsegment_model", None) is None or getattr(self, "nvsegment_inferer", None) is None:
@@ -578,7 +642,7 @@ class UnifiedAnatomySegmenter:
 
         import torch.nn.functional as F
 
-        is_xyz = arr.shape[0] > arr.shape[2] and arr.shape[0] >= 256
+        is_xyz = detect_is_xyz(arr.shape, axis_order=axis_order)
         if is_xyz:
             arr_ras = arr[::-1, ::-1, :].copy()
         else:
@@ -711,6 +775,7 @@ class UnifiedAnatomySegmenter:
         self,
         arr: np.ndarray,
         spacing: Union[Tuple[float, float, float], Sequence[float]],
+        axis_order: Optional[str] = None,
     ) -> Optional[np.ndarray]:
         """Run TotalSegmentator (local v1 Task253 via nnU-Net v1, or v2 heartchambers_highres).
 
@@ -722,7 +787,7 @@ class UnifiedAnatomySegmenter:
         import tempfile
         import nibabel as nib
 
-        is_xyz = arr.shape[0] > arr.shape[2] and arr.shape[0] >= 256
+        is_xyz = detect_is_xyz(arr.shape, axis_order=axis_order)
         arr_ras = arr[::-1, ::-1, :].copy() if is_xyz else arr.transpose(2, 1, 0)[::-1, ::-1, :].copy()
         sx, sy, sz = float(spacing[0]), float(spacing[1]), float(spacing[2])
         affine = np.diag([sx, sy, sz, 1.0])
@@ -787,6 +852,7 @@ class UnifiedAnatomySegmenter:
         self,
         arr: np.ndarray,
         spacing: Union[Tuple[float, float, float], Sequence[float]],
+        axis_order: Optional[str] = None,
     ) -> Optional[np.ndarray]:
         """Run NGC monai_wholebody_ct_segmentation (1.5mm SegResNet) to extract 104-class labels."""
         if self.wholebody_bundle is None or getattr(self, "wholebody_inferer", None) is None:
@@ -796,7 +862,7 @@ class UnifiedAnatomySegmenter:
 
         import torch.nn.functional as F
 
-        is_xyz = arr.shape[0] > arr.shape[2] and arr.shape[0] >= 256
+        is_xyz = detect_is_xyz(arr.shape, axis_order=axis_order)
         if is_xyz:
             arr_ras = arr[::-1, ::-1, :].copy()
         else:
@@ -848,6 +914,8 @@ class UnifiedAnatomySegmenter:
         pericardium: np.ndarray,
         arr: np.ndarray,
         multilabel_map: Optional[np.ndarray] = None,
+        spacing: Union[Tuple[float, float, float], Sequence[float]] = (1.0, 1.0, 1.0),
+        axis_order: Optional[str] = None,
     ) -> AnatomyMasks:
         """Derive cardiac chamber and coronary vessel masks within a given pericardium.
 
@@ -889,16 +957,19 @@ class UnifiedAnatomySegmenter:
             myo_seg = myo_raw & pericardium if np.any(myo_raw & pericardium) else myo_raw
 
             lv_outer = lv_seg | myo_seg
+            is_xyz = detect_is_xyz(arr.shape, axis_order=axis_order)
+            k_phys = compute_physical_dilation_kernel(spacing=spacing, is_xyz=is_xyz, radius_mm=3.0)
+            pad_phys = (k_phys[0] // 2, k_phys[1] // 2, k_phys[2] // 2)
             with torch.no_grad():
-                def _dilate3d(mask_np: np.ndarray, k: int = 9) -> np.ndarray:
+                def _dilate3d(mask_np: np.ndarray) -> np.ndarray:
                     t = torch.from_numpy(mask_np).unsqueeze(0).unsqueeze(0).to(self.device, dtype=torch.float32)
-                    d = F.max_pool3d(t, kernel_size=k, stride=1, padding=k // 2) > 0.5
+                    d = F.max_pool3d(t, kernel_size=k_phys, stride=1, padding=pad_phys) > 0.5
                     return d.squeeze(0).squeeze(0).cpu().numpy()
 
-                dil_rv = _dilate3d(rv_seg, k=9)
-                dil_lv = _dilate3d(lv_outer, k=9)
-                dil_la = _dilate3d(la_seg, k=9)
-                dil_ra = _dilate3d(ra_seg, k=9)
+                dil_rv = _dilate3d(rv_seg)
+                dil_lv = _dilate3d(lv_outer)
+                dil_la = _dilate3d(la_seg)
+                dil_ra = _dilate3d(ra_seg)
 
             all_chambers = la_seg | lv_outer | ra_seg | rv_seg
             # Anterior interventricular sulcus (LAD): interface between RV and LV/Myocardium
@@ -935,7 +1006,7 @@ class UnifiedAnatomySegmenter:
             )
 
         indices = np.where(pericardium)
-        is_xyz = arr.shape[0] > arr.shape[2] and arr.shape[0] >= 256
+        is_xyz = detect_is_xyz(arr.shape, axis_order=axis_order)
         if is_xyz:
             # Axis 0: X (Left/Right), Axis 1: Y (Anterior/Posterior), Axis 2: Z (Inferior/Superior)
             if len(indices[0]) > 0:
@@ -1052,6 +1123,7 @@ class UnifiedAnatomySegmenter:
         self,
         arr: np.ndarray,
         spacing: Union[Tuple[float, float, float], Sequence[float]],
+        axis_order: Optional[str] = None,
     ) -> AnatomyMasks:
         """Heuristic anatomical segmenter based on CT Hounsfield Units and cardiac morphology.
 
@@ -1091,5 +1163,5 @@ class UnifiedAnatomySegmenter:
         pericardium = np.asarray(ndi.binary_fill_holes(pericardium), dtype=bool)
 
         # Derive chambers and coronaries using standardized spatial rules
-        return self._derive_chambers_and_vessels(pericardium, arr)
+        return self._derive_chambers_and_vessels(pericardium, arr, spacing=spacing, axis_order=axis_order)
 
