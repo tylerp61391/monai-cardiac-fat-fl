@@ -16,4 +16,12 @@ build
 Thumbs.db
 test_slices
 scratch
+.env
+.env.*
+example_source_dir/
+docs/manuscript/
+models/nv_segment_ct/
+models/nv_segment_ctmr/
+models/totalseg_v1_cardiac/
+models/NV-Reason-CT/
 

@@ -18,6 +18,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     build-essential \
     curl \
     ca-certificates \
+    libgl1 \
+    libglib2.0-0 \
     libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
@@ -31,7 +33,7 @@ COPY pyproject.toml README.md ./
 COPY src/ ./src/
 
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cu124 && \
+    pip install --no-cache-dir "torch>=2.8.0,<2.15.0" torchvision --index-url https://download.pytorch.org/whl/cu124 && \
     pip install --no-cache-dir onnxruntime-gpu && \
     pip install --no-cache-dir -e .
 

@@ -64,8 +64,8 @@ monai-deploy-app-sdk:
 dependencies:
   python: "3.11"
   pip_packages:
-    - torch>=2.4.0
-    - monai>=1.4.0
+    - torch>=2.8.0,<2.15.0
+    - monai>=1.6.1,<1.7.0
     - onnxruntime-gpu>=1.19.0
     - pydicom>=2.4.0
     - SimpleITK>=2.3.0

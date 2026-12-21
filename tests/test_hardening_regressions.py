@@ -325,3 +325,32 @@ def test_pacs_client_finds_extensionless_ct_dicoms(tmp_path: Path) -> None:
     names = [p.name for p in instances]
     assert names == ["IM_0001", "IM_0002", "IM_0003"]
 
+
+def test_dashboard_blocks_directory_switch_on_non_loopback_opt_out(tmp_path: Path) -> None:
+    """Dashboard must reject /api/cohort/set_directory with 403 when allow_directory_switch=False."""
+    from cardiac_fat_fl.dashboard import _is_loopback_host, create_dashboard_app
+
+    assert _is_loopback_host("127.0.0.1") is True
+    assert _is_loopback_host("localhost") is True
+    assert _is_loopback_host("::1") is True
+    assert _is_loopback_host("0.0.0.0") is False
+
+    app_locked = create_dashboard_app(cohort_dir=tmp_path, allow_directory_switch=False)
+    res = app_locked.test_client().post("/api/cohort/set_directory", json={"cohort_dir": str(tmp_path)})
+    assert res.status_code == 403
+    assert "non-loopback" in (res.get_json() or {}).get("error", "")
+
+
+def test_docker_and_map_specs_pin_torch_and_ignore_env() -> None:
+    """Verify MAP Dockerfile/app.yaml pin compatible torch/monai ranges and .dockerignore excludes .env."""
+    repo_root = Path(__file__).resolve().parents[1]
+    map_dockerfile = (repo_root / "deploy" / "Dockerfile").read_text(encoding="utf-8")
+    map_yaml = (repo_root / "deploy" / "app.yaml").read_text(encoding="utf-8")
+    dockerignore = (repo_root / ".dockerignore").read_text(encoding="utf-8")
+
+    assert "torch>=2.8.0,<2.15.0" in map_dockerfile
+    assert "torch>=2.8.0,<2.15.0" in map_yaml
+    assert "monai>=1.6.1,<1.7.0" in map_yaml
+    assert ".env" in dockerignore.splitlines()
+
+

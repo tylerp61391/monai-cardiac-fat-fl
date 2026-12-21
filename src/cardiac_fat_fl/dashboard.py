@@ -339,11 +339,20 @@ def sanitize_nans(obj: Any) -> Any:
     return obj
 
 
-def create_dashboard_app(cohort_dir: Optional[Union[str, Path]] = None) -> Flask:
+def _is_loopback_host(host: str) -> bool:
+    """Return True if *host* binds strictly to the local loopback interface."""
+    return str(host).strip().lower() in {"127.0.0.1", "localhost", "::1"}
+
+
+def create_dashboard_app(
+    cohort_dir: Optional[Union[str, Path]] = None,
+    allow_directory_switch: bool = True,
+) -> Flask:
     """Create and configure the Flask Cardiac Research Dashboard application."""
     global _ACTIVE_COHORT
 
     app = Flask(__name__)
+    app.config["ALLOW_DIRECTORY_SWITCH"] = bool(allow_directory_switch)
 
     # Mount HL7 FHIR R4 Mock Server & Sandbox Blueprint
     from cardiac_fat_fl.fhir_server import create_fhir_blueprint, get_default_fhir_store
@@ -775,6 +784,13 @@ def create_dashboard_app(cohort_dir: Optional[Union[str, Path]] = None) -> Flask
     @app.route("/api/cohort/set_directory", methods=["POST"])
     def set_cohort_directory():
         global _ACTIVE_COHORT
+        if not app.config.get("ALLOW_DIRECTORY_SWITCH", True):
+            return jsonify({
+                "error": (
+                    "Cohort directory switching is disabled when bound to a non-loopback host. "
+                    "Bind to 127.0.0.1 or set CARDIAC_DASHBOARD_ALLOW_REMOTE_SWITCH=1 to opt in."
+                )
+            }), 403
         data = request.get_json(silent=True) or {}
         new_path = data.get("cohort_dir")
         if not new_path:
@@ -1189,7 +1205,14 @@ def launch_dashboard(
     auto_open: bool = True,
 ) -> None:
     """Launch the interactive Cardiac Research Dashboard server."""
-    app = create_dashboard_app(cohort_dir=cohort_dir)
+    is_loopback = _is_loopback_host(host)
+    allow_remote_switch = os.environ.get("CARDIAC_DASHBOARD_ALLOW_REMOTE_SWITCH", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+    }
+    allow_switch = is_loopback or allow_remote_switch
+    app = create_dashboard_app(cohort_dir=cohort_dir, allow_directory_switch=allow_switch)
     url = f"http://{host}:{port}/"
     active_root = str(_ACTIVE_COHORT.root_dir) if _ACTIVE_COHORT is not None else "None"
     active_count = _ACTIVE_COHORT.total_count if _ACTIVE_COHORT is not None else 0
@@ -1197,6 +1220,8 @@ def launch_dashboard(
     print("  Cardiac Research Dashboard (MONAI / FLARE / OHIF)")
     print(f"  Server URL: {url}")
     print(f"  Active Cohort: {active_root} ({active_count} cases)")
+    if not allow_switch:
+        print("  Security Notice: /api/cohort/set_directory disabled on non-loopback host.")
     print("========================================================\n")
 
     if auto_open:
