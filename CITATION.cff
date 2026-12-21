@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+title: "monai-cardiac-fat-fl: MONAI, NVIDIA FLARE & OHIF Pipeline for 3D Cardiac Adipose Tissue Quantification"
+message: "If you use this software in your research, please cite both this repository and the foundational Harvard/MGH CardiacFatQuant and DeepHeartSeg works."
+type: software
+version: 1.0.0
+license: Apache-2.0
+repository-code: "https://github.com/tylerp61391/monai-cardiac-fat-fl"
+url: "https://github.com/tylerp61391/monai-cardiac-fat-fl"
+keywords:
+  - cardiac-ct
+  - epicardial-adipose-tissue
+  - pericoronary-adipose-tissue
+  - monai
+  - nvflare
+  - federated-learning
+  - dicom-seg
+  - dicom-sr
+  - ohif
+authors:
+  - family-names: Patay
+    given-names: Tyler
+  - family-names: Ruan
+    given-names: XuCong
+  - family-names: Newlander
+    given-names: Shawn
+  - family-names: Wesbey
+    given-names: George
+  - family-names: Foldyna
+    given-names: Borek
+references:
+  - type: software
+    title: "CardiacFatQuant: Automated Cardiac Adipose Tissue Quantification"
+    authors:
+      - family-names: Hadzic
+        given-names: Ibrahim
+    repository-code: "https://github.com/circ-ml/CardiacFatQuant"
+  - type: software
+    title: "DeepHeartSeg: Deep Learning for Cardiac Segmentation on CT"
+    repository-code: "https://github.com/AIM-Harvard/DeepHeartSeg"

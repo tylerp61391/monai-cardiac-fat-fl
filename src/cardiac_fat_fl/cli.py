@@ -160,7 +160,15 @@ def _process_one_participant(task: Tuple[Any, ...], preloaded_ct=None) -> dict:
 
         # Step 2: Quantify volumes and mean attenuation
         data_dict = quant_transform(data_dict)
-        return {"status": "ok", "participant_id": pid, "metrics": data_dict["metrics"]}
+        from cardiac_fat_fl.provenance import build_participant_provenance
+
+        prov = build_participant_provenance(
+            participant_id=pid,
+            scan_path=scan_path,
+            meta=meta_ct.meta if hasattr(meta_ct, "meta") else {},
+            spacing=spacing,
+        )
+        return {"status": "ok", "participant_id": pid, "metrics": data_dict["metrics"], "provenance": prov}
     except Exception as exc:
         return {"status": "error", "participant_id": pid, "error": str(exc)}
 
@@ -352,6 +360,7 @@ def quantify(
     ]
 
     all_rows = list(existing_rows)
+    provenance_records: List[Dict[str, Any]] = []
     total_remaining = len(tasks)
 
     if actual_workers <= 1:
@@ -362,6 +371,8 @@ def quantify(
                 res = _process_one_participant(task)
                 if res["status"] == "ok":
                     all_rows.append(res["metrics"])
+                    if "provenance" in res:
+                        provenance_records.append(res["provenance"])
                     if idx % 5 == 0:
                         _flush_csv(all_rows)
                 else:
@@ -406,6 +417,8 @@ def quantify(
                     res = _process_one_participant(cur_task, preloaded_ct=preloaded)
                     if res["status"] == "ok":
                         all_rows.append(res["metrics"])
+                        if "provenance" in res:
+                            provenance_records.append(res["provenance"])
                         eat_vol = res["metrics"].get("EAT Total Volume (cm3)", 0.0)
                         pvat_vol = res["metrics"].get("PVAT Total Volume (cm3)", 0.0)
                         console.print(
@@ -435,6 +448,8 @@ def quantify(
                     res = future.result()
                     if res["status"] == "ok":
                         all_rows.append(res["metrics"])
+                        if "provenance" in res:
+                            provenance_records.append(res["provenance"])
                         eat_vol = res["metrics"].get("EAT Total Volume (cm3)", 0.0)
                         pvat_vol = res["metrics"].get("PVAT Total Volume (cm3)", 0.0)
                         console.print(f"[{completed_count}/{total_remaining}] Completed: [bold]{pid}[/bold] (EAT: {eat_vol:.1f} cm3, PVAT: {pvat_vol:.1f} cm3)")
@@ -449,6 +464,25 @@ def quantify(
     df_final = _flush_csv(all_rows)
     validate_measurement_dataframe(df_final)
     console.print(f"[bold green]Successfully finalized {len(df_final)} participant measurement(s):[/bold green] {csv_dest}")
+    try:
+        from cardiac_fat_fl.provenance import build_run_manifest, write_run_manifest
+
+        manifest = build_run_manifest(
+            source_dir=source_dir,
+            output_csv=csv_dest,
+            chamber_backend=chamber_backend,
+            pvat_radial_distance_mm=pvat_radius,
+            mode=mode,
+            save_seg=save_seg,
+            save_intermediate=save_intermediate,
+            participants=provenance_records,
+            model_path=model_path,
+            known_sha256=KNOWN_MODEL_SHA256,
+        )
+        manifest_path = write_run_manifest(manifest, csv_dest.with_name("run_manifest.json"))
+        console.print(f"[dim]Provenance manifest saved:[/dim] {manifest_path}")
+    except Exception as exc:
+        console.print(f"[yellow]Warning: Could not write provenance manifest: {exc}[/yellow]")
     _display_preview(df_final)
 
 

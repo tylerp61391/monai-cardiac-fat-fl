@@ -14,11 +14,11 @@ The validated deep learning models are stored across `models/` and high-performa
 | `deepheartseg_loc.onnx` | **104.2 MB** | `94fbafee767d872f3fb0bae364d5922387963034bf59f75e8ea5971ba0306c93` | Harvard / MGH CIRC | Step 1 Coarse Heart Localization ($64 \times 128 \times 128$) |
 | `wholeBody_ct_segmentation/models/model.pt` | **75.2 MB** | `80b429fb4b080df11c9ed0b0bdaa8a615ff083921bb213a512cf285afbc4e3fe` | NVIDIA NGC / MONAI Model Zoo | 104-Class Whole-Body SegResNet (1.5 mm Isotropic) |
 | `wholeBody_ct_segmentation/models/model_lowres.pt` | **75.2 MB** | `c3ab55eb979785fdcb30690872c210bbeee73d79a170c32fdaa1eca117779f90` | NVIDIA NGC / MONAI Model Zoo | Low-Resolution Fallback Checkpoint |
-| `nv_segment_ct/vista3d_pretrained_model/model.pt` | **871.9 MB** | `c92bab26d00b4a5d89fa8a383900cdeb88302fd318e5e816df0bbec7106d9a1b` | NVIDIA-MedTech (VISTA-3D) | Dedicated CT Foundation Model (133 classes, 7.22 s latency) |
+| `nv_segment_ct/vista3d_pretrained_model/model.pt` | **871.9 MB** | `c92bab26d00b4a5d89fa8a383900cdeb88302fd318e5e816df0bbec7106d9a1b` | NVIDIA-MedTech (VISTA-3D) | Archived Whole-Heart CT Model (*disabled for regional EAT/PVAT*) |
 | `nv_segment_ctmr/vista3d_pretrained_model/model.pt` | **871.9 MB** | `6c6d86a48a7a9d377ddb41d663d487cfedd6456df3b828ecd931e5cba5e71f99` | NVIDIA-MedTech (VISTA-3D) | Dual CT + MR Foundation Model (346 classes, 4 discrete chambers) |
-| `totalseg_v1_cardiac/.../model_final_checkpoint.model` | **250.5 MB** | `6fcd6e711a6eeb2241590a3f51b52fc96479cc75807b59ca6de0eb4fb506d944` | TotalSegmentator v1 (Task253) | Exact Harvard/MGH Manuscript nnU-Net Baseline Checkpoint |
+| `totalseg_v1_cardiac/.../model_final_checkpoint.model` | **250.5 MB** | `6fcd6e711a6eeb2241590a3f51b52fc96479cc75807b59ca6de0eb4fb506d944` | TotalSegmentator v1 (Task253) | Exact Harvard/MGH Manuscript nnU-Net v1 Baseline Checkpoint |
 | `federated/FL_global_model.pt` | **18.8 MB** | `e606fabbc0df835fd739582adde5854483e7916b8309785345bd4cd60ceeeeb3` | NVIDIA FLARE Consensus | Federated SegResNet Distillation Consensus Model |
-| `NV-Reason-CT/model.safetensors` | **10.64 GB** | *Direct Hugging Face Snapshot* | NVIDIA-MedTech | 3D Vision-Language AI Radiologist (3D ViT + Qwen3.5-4B) |
+| `NV-Reason-CT/model.safetensors` | **10.64 GB** | *Direct Hugging Face Snapshot* | NVIDIA-MedTech | Experimental 3D VLM Narrative Draft Generator (RUO, 3D ViT + Qwen3.5-4B) |
 
 > [!NOTE]
 > Large weight files (>100 MB) are excluded from git tracking via `.gitignore` to maintain a lean repository. They are distributed via GitHub Releases, NVIDIA NGC, and Hugging Face with end-to-end cryptographic SHA-256 verification.
@@ -36,35 +36,33 @@ When cloning this repository on a new machine or cluster, acquire and verify the
 cardiac-fat-fl download-models
 ```
 
-### Step 2.2: Add NVIDIA NGC WholeBody SegResNet
+### Step 2.2: Add MONAI Model Zoo WholeBody SegResNet
 
 ```bash
-# Downloads and installs official monai_wholebody_ct_segmentation bundle into models/
+# Downloads and installs official wholeBody_ct_segmentation bundle into models/
 cardiac-fat-fl download-models --include-wholebody
 ```
 
-### Step 2.3: Add NVIDIA-MedTech Foundation Models (NV-Segment-CT & NV-Segment-CTMR)
+### Step 2.3: Add NVIDIA-MedTech 4-Chamber Foundation Model (NV-Segment-CTMR)
 
 ```bash
-# Downloads VISTA-3D foundation models from Hugging Face (nvidia/NV-Segment-CT and nvidia/NV-Segment-CTMR)
+# Downloads VISTA-3D 4-chamber foundation model from Hugging Face (nvidia/NV-Segment-CTMR)
 cardiac-fat-fl download-models --include-nvsegment
 ```
 
 ### Step 2.4: Add TotalSegmentator Manuscript Cardiac Checkpoint
 
 ```bash
-# Downloads official TotalSegmentator v1 Task253 cardiac checkpoint (v1.5.6-weights)
+# Downloads official TotalSegmentator v1 Task253 cardiac checkpoint (v1.5.6-weights; requires pip install -e ".[totalseg-v1]")
 cardiac-fat-fl download-models --include-totalseg
 ```
 
-### Step 2.5: Add NVIDIA NV-Reason-CT 3D Vision-Language AI Radiologist
+### Step 2.5: Add NVIDIA NV-Reason-CT Experimental 3D VLM (RUO)
 
 ```bash
-# Downloads 3D ViT + Qwen3.5-4B generative report model from Hugging Face (nvidia/NV-Reason-CT)
-cardiac-fat-fl download-models --include-nvreason --nvreason-dir "/path/to/models/NV-Reason-CT"
-
-# Or execute the standalone Python script (CPU/disk I/O only, 0 MB VRAM):
-python scripts/download_nv_reason_ct.py
+# Downloads 3D ViT + Qwen3.5-4B experimental VLM from Hugging Face (requires pip install -e ".[vlm]")
+# Defaults to $NV_REASON_MODEL_DIR or models/NV-Reason-CT
+cardiac-fat-fl download-models --include-nvreason --nvreason-dir "models/NV-Reason-CT"
 ```
 
 ### Step 2.6: One-Command Comprehensive Verification (`--include-all`)

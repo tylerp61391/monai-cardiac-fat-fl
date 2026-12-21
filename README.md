@@ -495,6 +495,7 @@ cardiac-fat-fl export-ohif /path/to/participant_dir --output-dir /path/to/export
 ### Prerequisites
 
 - Python `>=3.11` (Python 3.11, 3.12, 3.13 supported)
+- Compatible core ML range pinned automatically in `pyproject.toml`: `torch>=2.8.0,<2.15.0` and `monai[itk,nibabel]>=1.6.1,<1.7.0`
 - CUDA-compatible GPU (recommended for acceleration; CPU execution supported)
 
 ```bash
@@ -505,23 +506,31 @@ pip install monai-cardiac-fat-fl
 git clone https://github.com/tylerp61391/monai-cardiac-fat-fl.git
 cd monai-cardiac-fat-fl
 pip install -e .
+
+# Optional extras by workflow:
+pip install -e ".[gpu]"          # ONNX Runtime GPU acceleration for DeepHeartSeg
+pip install -e ".[nvsegment]"    # Hugging Face Hub client for NV-Segment-CTMR (VISTA-3D)
+pip install -e ".[vlm]"          # Experimental NV-Reason-CT 3D VLM dependencies (transformers, dynamic-network-architectures)
+pip install -e ".[totalseg]"     # TotalSegmentator v2 (requires heartchambers_highres license)
+pip install -e ".[totalseg-v1]"  # nnU-Net v1 runtime for local open-source Task253 cardiac weights
+pip install -e ".[dev]"          # pytest, coverage, ruff, black
 ```
 
 ### Pretrained Deep Learning Weights & MONAI Model Zoo
 
 The pipeline modernizes foundational Python 2.7 / TensorFlow 1.14 subprocess scripts, supporting native MONAI and ONNX backends:
 
-1. **NVIDIA NGC / MONAI Model Zoo `monai_wholebody_ct_segmentation` (1.5 mm Isotropic)**:
-   - Replaces external TotalSegmentator CLI with NVIDIA's official `monai_wholebody_ct_segmentation` SegResNet bundle ([NGC Catalog](https://catalog.ngc.nvidia.com/orgs/nvidia/monaitoolkit/models/monai_wholebody_ct_segmentation)).
+1. **NVIDIA NGC / MONAI Model Zoo `wholeBody_ct_segmentation` (1.5 mm Isotropic)**:
+   - Replaces external TotalSegmentator CLI with NVIDIA's official `wholeBody_ct_segmentation` SegResNet bundle ([NGC Catalog](https://catalog.ngc.nvidia.com/orgs/nvidia/monaitoolkit/models/monai_wholebody_ct_segmentation)).
    - Evaluates at high-resolution **1.5 mm isotropic resolution** ($1.5 \times 1.5 \times 1.5\,\text{mm}$ voxel spacing), matching the exact spatial resolution and label definitions of the manuscript TotalSegmentator reference model.
    - Natively segments 104 whole-body structures on GPU, including Aorta (label 7), Pulmonary Artery (49), Myocardium (44), Left Atrium (45), Left Ventricle (46), Right Atrium (47), and Right Ventricle (48).
-   - Downstream coronary sulci (LAD 1, LCX 2, RCA 3) are derived geometrically from chamber boundary grooves and exported separately as `coronary_sulci.seg.nrrd` to maintain 100% neural network model provenance.
-   - Loadable directly via `monai.bundle`:
+   - Downstream coronary sulci (LAD 1, LCX 2, RCA 3) are derived geometrically from chamber boundary grooves with physical-mm dilation and exported separately as `coronary_sulci.seg.nrrd` to maintain 100% neural network model provenance.
+   - Loadable directly via `monai.bundle` or CLI (`cardiac-fat-fl download-models --include-wholebody`):
 
      ```python
      import monai.bundle
-     # Downloads or loads the official monai_wholebody_ct_segmentation bundle
-     bundle = monai.bundle.load("monai_wholebody_ct_segmentation")
+     # Downloads the official wholeBody_ct_segmentation bundle from MONAI Model Zoo
+     monai.bundle.download(name="wholeBody_ct_segmentation", bundle_dir="models", source="github")
      ```
 
 2. **Pretrained Pericardium DeepHeartSeg ONNX Models (GitHub Releases)**:
@@ -539,8 +548,8 @@ The pipeline modernizes foundational Python 2.7 / TensorFlow 1.14 subprocess scr
    curl -L -o models/deepheartseg_loc.onnx https://github.com/tylerp61391/monai-cardiac-fat-fl/releases/download/v1.0.0/deepheartseg_loc.onnx
    ```
 
-3. **NVIDIA-MedTech VISTA-3D Foundation Models (`NV-Segment-CT` & `NV-Segment-CTMR`)**:
-   - High-throughput dedicated CT foundation model (133 classes, 7.22 s latency) and dual CT+MR 4-chamber foundation model (346 classes):
+3. **NVIDIA-MedTech VISTA-3D 4-Chamber Foundation Model (`NV-Segment-CTMR`)**:
+   - Dual CT+MR 4-chamber foundation model (346 classes, discrete LA/LV/RA/RV/Myocardium/Aorta prompts); `NV-Segment-CT` is explicitly disabled for regional EAT/PVAT because it only predicts whole-heart + aorta:
 
    ```bash
    # Downloads NV-Segment foundation models from Hugging Face
@@ -592,15 +601,29 @@ example_source_dir/
 └── 0987/                              # Participant 0987 (3D CT: 512 x 512 x 119, same clean layout)
 ```
 
-**Run quantification immediately on the included test data:**
+**5-Minute Reproducibility Quickstart (Verify Your Installation):**
 
 ```bash
-# Process all 3 benchmark cases and generate measurements.csv + 8-compartment masks:
-cardiac-fat-fl quantify example_source_dir --save-seg
+# 1. Download and SHA-256 verify core ONNX + MONAI WholeBody weights
+cardiac-fat-fl download-models --include-wholebody
 
-# Launch interactive OHIF 3D MPR workstation for participant 0506:
+# 2. Quantify the bundled 3-case MGH reference cohort (writes CSV + run_manifest.json provenance sidecar)
+cardiac-fat-fl quantify example_source_dir --output-dir repro_check --no-resume --chamber-backend monai
+
+# 3. Run the 4-checkpoint mathematical parity audit against Harvard/MGH CardiacFatQuant
+cardiac-fat-fl parity-audit example_source_dir
+
+# 4. Launch interactive OHIF 3D MPR workstation for participant 0506
 cardiac-fat-fl view example_source_dir/0506 --port 8000
 ```
+
+Expected reference outputs (`--chamber-backend monai`) alongside the auto-generated `repro_check/run_manifest.json` (which records software versions, git commit, GPU, verified model SHA-256 digests, and per-scan slice thickness):
+
+| Case ID | EAT Total Vol ($\text{cm}^3$) | EAT Mean (HU) | PVAT Total Vol ($\text{cm}^3$) | PVAT Mean (HU) |
+| :--- | ---: | ---: | ---: | ---: |
+| `0506` | `140.73` | `-77.02` | `24.55` | `-74.49` |
+| `0909` | `164.42` | `-85.94` | `32.49` | `-83.98` |
+| `0987` | `99.64` | `-75.87` | `28.16` | `-77.40` |
 
 #### Measured End-to-End Benchmark (Participant `0506`, $512 \times 512 \times 122$ voxels)
 
@@ -930,8 +953,9 @@ monai-cardiac-fat-fl/
 │       ├── pacs_daemon.py         # Autonomous PACS watchdog daemon (auto-routing CT -> MAP DAG -> DICOM-SEG/SR -> PACS)
 │       ├── clinical_report.py     # SOTA Cleerly/HeartFlow-style clinical imaging report & 3-view MPR montage
 │       ├── anonymizer.py          # DICOM PS 3.15 Annex E & HIPAA Safe Harbor de-identification and PHI auditing engine
-│       ├── regulatory_dossier.py  # FDA Class II 510(k) SaMD Design History File (DHF) PDF & JSON dossier generator
-│       ├── nv_reason_reporter.py  # NVIDIA NV-Reason-CT 3D Vision-Language AI Radiologist (3D ViT + Qwen3.5-4B)
+│       ├── regulatory_dossier.py  # Path-Toward-SaMD Design History File (DHF) traceability template (RUO) PDF & JSON
+│       ├── provenance.py          # Automatic run_manifest.json scientific reproducibility & slice-thickness sidecar
+│       ├── nv_reason_reporter.py  # Experimental NVIDIA NV-Reason-CT 3D VLM draft generator (RUO, 3D ViT + Qwen3.5-4B)
 │       ├── cohort_research.py     # CohortDataset, 5-tier CAC linking, ANOVA/Kruskal-Wallis omnibus testing & regression
 │       ├── publication_figure.py  # 300 DPI publication-grade composite figure generator for cardiovascular imaging journals
 │       ├── dashboard.py           # Interactive research dashboard & embedded OHIF workstation server

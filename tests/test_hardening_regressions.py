@@ -354,3 +354,46 @@ def test_docker_and_map_specs_pin_torch_and_ignore_env() -> None:
     assert ".env" in dockerignore.splitlines()
 
 
+def test_quantify_emits_run_manifest_provenance_sidecar(synthetic_cohort_dir: Path, tmp_path: Path) -> None:
+    """Quantify must emit a run_manifest.json provenance sidecar alongside cardiac_fat_measurements.csv."""
+    import json
+
+    out_dir = tmp_path / "quant_out"
+    res = runner.invoke(
+        app,
+        ["quantify", str(synthetic_cohort_dir), "--output-dir", str(out_dir), "--no-resume", "--workers", "1"],
+    )
+    assert res.exit_code == 0, res.output
+    assert (out_dir / "cardiac_fat_measurements.csv").is_file()
+    manifest_path = out_dir / "run_manifest.json"
+    assert manifest_path.is_file()
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    assert manifest["schema_version"] == "1.0"
+    assert "Research Use Only" in manifest["intended_use"]
+    assert manifest["software"]["package"] == "monai-cardiac-fat-fl"
+    assert manifest["software"]["dependencies"]["torch"] is not None
+    assert manifest["parameters"]["chamber_backend"] == "monai"
+    assert manifest["parameters"]["adipose_hu_window"] == [-190.0, -30.0]
+    assert manifest["summary"]["quantified_participants"] >= 1
+    first_p = manifest["participants"][0]
+    assert "voxel_spacing_mm" in first_p and len(first_p["voxel_spacing_mm"]) == 3
+    assert "slice_thickness_mm" in first_p
+    assert isinstance(first_p["thick_slice_warning"], bool)
+
+
+def test_citation_cff_valid_metadata() -> None:
+    """CITATION.cff must be valid YAML with Apache-2.0 license and full author/reference metadata."""
+    import yaml
+
+    repo_root = Path(__file__).resolve().parents[1]
+    cff = yaml.safe_load((repo_root / "CITATION.cff").read_text(encoding="utf-8"))
+    assert cff["cff-version"] == "1.2.0"
+    assert cff["license"] == "Apache-2.0"
+    assert len(cff["authors"]) == 5
+    ref_titles = " ".join(r.get("title", "") for r in cff.get("references", []))
+    assert "CardiacFatQuant" in ref_titles
+    assert "DeepHeartSeg" in ref_titles
+
+
+

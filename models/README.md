@@ -32,8 +32,8 @@ cardiac-fat-fl download-models --include-nvsegment
 # Include TotalSegmentator v1 Task253 checkpoint:
 cardiac-fat-fl download-models --include-totalseg
 
-# Include NVIDIA NV-Reason-CT 3D VLM:
-cardiac-fat-fl download-models --include-nvreason --nvreason-dir "E:\models\NV-Reason-CT"
+# Include NVIDIA NV-Reason-CT Experimental 3D VLM (defaults to $NV_REASON_MODEL_DIR or models/NV-Reason-CT):
+cardiac-fat-fl download-models --include-nvreason --nvreason-dir "models/NV-Reason-CT"
 
 # Download and verify all supported tracks:
 cardiac-fat-fl download-models --include-all
@@ -56,7 +56,7 @@ NVIDIA's official **[`monai_wholebody_ct_segmentation`](https://catalog.ngc.nvid
 
 ```python
 import monai.bundle
-monai.bundle.download(name="monai_wholebody_ct_segmentation", bundle_dir="models")
+monai.bundle.download(name="wholeBody_ct_segmentation", bundle_dir="models", source="github")
 ```
 
 ---
@@ -79,12 +79,11 @@ curl -L -o models/deepheartseg_loc.onnx https://github.com/tylerp61391/monai-car
 
 ## 4. NVIDIA-MedTech VISTA-3D Foundation Models
 
-- **`NV-Segment-CT`**: Dedicated CT foundation model for whole-body anatomy and cardiac chamber extraction.
-  - Weights: `models/nv_segment_ct/vista3d_pretrained_model/model.pt` (871.9 MB, SHA-256: `c92bab26d00b4a5d89fa8a383900cdeb88302fd318e5e816df0bbec7106d9a1b`).
-  - Hugging Face: [`nvidia/NV-Segment-CT`](https://huggingface.co/nvidia/NV-Segment-CT).
-- **`NV-Segment-CTMR`**: Dual CT + Cardiac MR foundation model with discrete 4-chamber segmentation (`[6, 149, 151, 152, 153, 154]`).
+- **`NV-Segment-CTMR` (Recommended VISTA-3D Track)**: Dual CT + Cardiac MR foundation model with discrete 4-chamber segmentation (`[6, 149, 151, 152, 153, 154]`).
   - Weights: `models/nv_segment_ctmr/vista3d_pretrained_model/model.pt` (871.9 MB, SHA-256: `6c6d86a48a7a9d377ddb41d663d487cfedd6456df3b828ecd931e5cba5e71f99`).
   - GitHub / Hugging Face: [`nvidia/NV-Segment-CTMR`](https://huggingface.co/nvidia/NV-Segment-CTMR).
+- **`NV-Segment-CT` (Disabled for Regional EAT/PVAT)**: Dedicated CT model predicting only whole-heart (`115`) and aorta (`6`) without individual chambers; explicitly blocked in `--chamber-backend` with `ValueError` to prevent chamber/coronary misalignment.
+  - Reference archive SHA-256: `c92bab26d00b4a5d89fa8a383900cdeb88302fd318e5e816df0bbec7106d9a1b` ([`nvidia/NV-Segment-CT`](https://huggingface.co/nvidia/NV-Segment-CT)).
 
 ---
 
@@ -104,13 +103,13 @@ To replicate the original Harvard / MGH manuscript baseline with 100% bit-exact 
 
 ---
 
-## 6. NVIDIA NV-Reason-CT 3D Vision-Language AI Radiologist
+## 6. NVIDIA NV-Reason-CT Experimental 3D VLM Draft Generator (RUO)
 
-- Model: `nvidia/NV-Reason-CT` (3D ViT + Qwen3.5-4B).
-- Storage: `E:\models\NV-Reason-CT` (or configured via `NV_REASON_MODEL_DIR`).
+- Model: `nvidia/NV-Reason-CT` (3D ViT + Qwen3.5-4B). Requires `pip install -e ".[vlm]"`.
+- Storage: `models/NV-Reason-CT` by default, or configured via `NV_REASON_MODEL_DIR` / `--nvreason-dir`.
 - Size: ~10.64 GB (`model.safetensors`).
-- Generates 2-page clinical diagnostic reports with orthogonal 3-view MPR montage, discrete findings, and sanitized `KEY FINDINGS:` under `IMPRESSION`.
-- Download via Python: `python scripts/download_nv_reason_ct.py`.
+- Generates optional Page 2 experimental narrative drafts (strictly Research Use Only with limited-FOV hallucination guardrails; rely on deterministic Page 1 EAT/PVAT biomarkers for quantitative analysis).
+- Download via CLI: `cardiac-fat-fl download-models --include-nvreason`.
 
 ---
 
