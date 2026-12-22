@@ -32,8 +32,9 @@ WORKDIR /opt/holoscan/app
 COPY pyproject.toml README.md ./
 COPY src/ ./src/
 
+# CUDA 12.8 provides Linux wheels for the PyTorch versions required by MONAI 1.6.
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir "torch>=2.8.0,<2.15.0" torchvision --index-url https://download.pytorch.org/whl/cu124 && \
+    pip install --no-cache-dir "torch>=2.8.0,<2.15.0" torchvision --index-url https://download.pytorch.org/whl/cu128 && \
     pip install --no-cache-dir onnxruntime-gpu && \
     pip install --no-cache-dir -e .
 

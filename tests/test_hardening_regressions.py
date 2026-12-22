@@ -349,6 +349,7 @@ def test_docker_and_map_specs_pin_torch_and_ignore_env() -> None:
     dockerignore = (repo_root / ".dockerignore").read_text(encoding="utf-8")
 
     assert "torch>=2.8.0,<2.15.0" in map_dockerfile
+    assert "https://download.pytorch.org/whl/cu128" in map_dockerfile
     assert "torch>=2.8.0,<2.15.0" in map_yaml
     assert "monai>=1.6.1,<1.7.0" in map_yaml
     assert ".env" in dockerignore.splitlines()
